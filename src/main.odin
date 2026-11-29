@@ -387,8 +387,17 @@ handle_worker_messages :: proc() {
 			free_song_rows()
 			state.pack_id, state.pack_name, state.songs = m.id, m.name, m.rows
 			state.fold_open = -1
-			find_wanted_song()
 			state.scroll = 0
+			find_wanted_song() // scrolls to the song a search picked, if any
+			// A carried-over title search that no folder name matches would hide the whole pack.
+			if state.song_filter != "" {
+				any := false
+				for _, i in state.songs do if song_shown(i) { any = true; break }
+				if !any {
+					say(.Waiting, fmt.tprintf("NO SONG FOLDER HERE IS NAMED LIKE \"%s\": SHOWING THEM ALL.", strings.to_upper(state.song_filter, context.temp_allocator)))
+					set_song_filter("")
+				}
+			}
 		case Copy_Progress:
 			state.progress = m
 			state.copying = -1 if m.finished else m.song
@@ -537,7 +546,9 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 				return
 			}
 			row := state.results[target.index]
-			set_song_filter("") // a new pack starts with all its songs listed
+			// A new pack starts with all its songs listed, unless it was found by a song title: then the
+			// title search carries over to SONGS (artists and chart authors aren't in what SONGS searches).
+			set_song_filter(state.query if state.search_kind == .Song_Title else "")
 			state.pack_id = row.id
 			save_settings()
 			free_song_rows()
