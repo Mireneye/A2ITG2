@@ -72,15 +72,20 @@ bracket across the centre plate (how doubles players hit P1 DU + P2 DU), and a r
 that (hands) is stepped over with the feet where they were. Charts SMEditor solves come out the same.
 
 **Comparing two songs.** For the same song found in several packs (or a pack's version against the stick's):
-a song row's tag button (left of I, on SONGS and SYNC) tags it, and the second tag opens the compare page
+a song row's tag button (above I, left of play, on SONGS and SYNC) tags it, and the second tag opens the compare page
 over the page below. Both songs' graphs are stacked on one time and speed scale (each measure as wide as it
 lasts, so the two line up even when their BPMs are written differently), each with its own chart tabs, then
 a table of A's and B's numbers with the bigger of each pair bright, then the files' own timing: offset, BPM,
 BPM changes, stops, warps, bright where the two differ. Each song is analysed when it's tagged and the result
 kept with the tag, because the worker can only read the pack open at the time: tags survive moving between
 packs. A third tag replaces the older one; a lit tag untags (one tagged) or opens the page again (two
-tagged); the page's CLEAR drops both, BACK keeps them (`src/compare.odin`). Song rows have three buttons
-now, so long names wrap a line sooner.
+tagged); the page's CLEAR drops both, BACK keeps them (`src/compare.odin`). Tag and I share one column, each half the row's height
+and 0.7 of the play square's width, their symbols dim until lit, so play leads and names keep most of the
+width.
+
+**A broken folder can still go.** A stick folder whose chart can't be read (no .sm, no #OFFSET, unreadable)
+opens to "NO READABLE .SM CHART IN THIS FOLDER" and DELETE FOLDER: deleting works on the folder, not the
+chart, so it doesn't wait for one.
 
 **Lists glide.** A swipe that lets go while moving keeps the finger's speed (over its last 100 ms) and slows
 to a stop, exponentially, covering speed x 0.35 s: a flick goes far, a slow drag stops under the finger. A

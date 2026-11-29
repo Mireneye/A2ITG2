@@ -360,7 +360,7 @@ draw_sync_page :: proc(l: Layout) {
 		if open && song.no_chart {
 			// Nothing to sync, but the folder itself can go.
 			panel_top := top + base + scale
-			draw_text(canvas, fit("NO .SM OR .SSC CHART COULD BE READ", l.columns - 2), (MARGIN_CELLS + 2) * CELL_WIDTH * scale, panel_top, scale, COLOR_DIM)
+			draw_text(canvas, fit("NO READABLE .SM CHART IN THIS FOLDER", l.columns - 2), (MARGIN_CELLS + 2) * CELL_WIDTH * scale, panel_top, scale, COLOR_DIM)
 			labels := [1]string{"DELETE FOLDER"}
 			panel_buttons(l, panel_top + text_height, list_top, labels[:], -1, proc(i: int) -> Tap_Target { return Delete_Stick{} })
 		}
