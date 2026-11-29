@@ -53,7 +53,20 @@ cabinet can't play), and optionally a banner, background and CD title picture, a
 background or banner videos, and leftovers like `.old` backups. File names need not match the folder or
 each other: the chart's `#MUSIC`, `#BANNER`, `#BACKGROUND`, `#CDTITLE` and `#LYRICSPATH` tags name them.
 So copying a song means: read its `.sm`, copy it and the files it names that sit in the song folder,
-leave out videos. ITG2 reads `.sm` only, so a song without one can't be copied as is.
+leave out videos. ITG2 reads `.sm` only, so a song with only an `.ssc` gets an `.sm` made from it.
+
+**An .ssc becomes the .sm StepMania 5 would save** (`src/chart/ssc.odin`). Opening an `.ssc` in SM5 and
+saving it as `.sm` is the reference: the converter is a port of SM5's reader (MsdFile, SSCLoader), its rules
+for timing segments (TimingData::AddSegment, TidyUpData), its note reader and writer (NoteDataUtil) and its
+`.sm` writer (NotesWriterSM), numbers in 32-bit floats as SM5 prints them. Warps become negative stops,
+delays become stops one row earlier, and the notes are rewritten measure by measure in the fewest lines. A
+real pair (an `.ssc` and the `.sm` SM5 saved from it, in the git-ignored `tests/fixtures/ssc/`) must come out
+byte for byte the same. One rule differs from SM5, at the user's call: an `.sm` has one timing for the
+whole song, and SM5 writes the song's, leaving charts with their own timing out of sync. Here the hardest
+chart's timing becomes the song's (Challenge, Hard, Medium, Easy, Beginner, Edit last; the higher meter on a
+tie) and charts whose timing differs from it are left out, which the copy message reports. Radar values and
+background changes are copied, not recomputed: StepMania and OpenITG both recompute them when they load a
+song.
 
 **Where songs go on the stick.** The cabinet makes an "In The Groove 2" folder on a stick the first time
 it reads it; song folders go into its Songs folder. The app copies into whatever folder is picked, so
@@ -200,5 +213,6 @@ Expert, with Easy as S so it doesn't clash with Expert, and their meters), how l
 to fit: the novice chart goes first, then the wide gaps, then the tempo. Reading them means fetching each
 song's `.sm`, a small range request each (a 50-song pack takes some 30 s in all), so these jobs wait in a lane
 of their own and run only when no copy, preview or other job is waiting; the charts land in the preview cache,
-so reopening a pack is instant. A song with only `.ssc`/`.dwi` says so before anyone tries to copy it. Songs
+so reopening a pack is instant. A song with only an `.ssc` shows what its converted `.sm` holds; one with
+neither (`.dwi` and other formats) says so before anyone tries to copy it. Songs
 already on the stick carry a small USB stick symbol before their name.

@@ -496,7 +496,7 @@ songs_row_name :: proc(index: int) -> string {
 // Challenge), except Easy: S (for simple), so it doesn't clash with Expert's E.
 @(private = "file")
 info_text :: proc(info: Song_Info_Text, columns: int) -> string {
-	if info.state == .No_Sm do return "NO .SM: ITG2 CAN'T USE IT"
+	if info.state == .No_Sm do return "NO .SM OR .SSC: ITG2 CAN'T USE IT"
 	letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 	s := info.summary
 	bpm := ""

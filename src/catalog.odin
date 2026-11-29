@@ -73,7 +73,7 @@ Pack_Row :: struct {
 	name:     string,
 	songs:    int,
 	bytes:    i64,      // -1 when the catalog doesn't know the pack
-	needs_sm5: bool,    // made for StepMania 5: charts may be .ssc only, which ITG2 can't read
+	needs_sm5: bool,    // made for StepMania 5: charts may be .ssc only (converted to .sm when copied)
 	matched:  string,   // for song searches: the matching song's title (one row per song), else ""
 }
 

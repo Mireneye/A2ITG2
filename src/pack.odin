@@ -146,7 +146,8 @@ find_songs :: proc(pack: ^Pack) {
 // Copies song `index` into a new folder of its name inside `destination`: the song's .sm chart and
 // the files it names (#MUSIC, #BANNER, #BACKGROUND, #CDTITLE, #LYRICSPATH). That leaves out videos,
 // other chart formats and leftovers (".old" files) without guessing from names. A folder without
-// an .sm (ITG2 reads no other format) copies nothing.
+// an .sm (ITG2 reads no other format) is given one from its .ssc, as StepMania 5 saves it
+// (chart.ssc_to_sm); a folder with neither copies nothing.
 //
 // MP3 audio is converted to Ogg Vorbis within the audio limit (src/audio: sample-exact, so the chart's
 // sync holds) and the chart's #MUSIC is rewritten to the new name. An Ogg over the limit is re-encoded
@@ -158,19 +159,13 @@ copy_song :: proc(anchors: ^tls.Trust_Anchors, pack: ^Pack, index: int, destinat
 	audio_limit := options.audio_limit
 	song := pack.songs[index]
 
-	chart := -1
-	for entry_index in song.files {
-		if strings.to_lower(extension_of(pack.entries[entry_index].name), context.temp_allocator) == ".sm" {
-			chart = entry_index
-			break
-		}
-	}
-	if chart < 0 do return notes, {"THIS SONG HAS NO .SM CHART", "ITG2 READS ONLY .SM (THIS ONE HAS .SSC OR .DWI)"}
-
-	chart_bytes, chart_problem := fetch_entry(anchors, pack, chart)
+	found_chart, chart_problem := read_song_chart(anchors, pack, song, keep = false)
 	if chart_problem.what != "" do return notes, chart_problem
-	defer delete(chart_bytes)
-	chart_text := string(chart_bytes)
+	defer delete(found_chart.text)
+	chart := found_chart.entry
+	chart_text := found_chart.text
+	notes.from_ssc = found_chart.from_ssc
+	notes.charts_left_out = found_chart.charts_left_out
 
 	// Each file the chart names that is in the song's folder.
 	wanted := make([dynamic]int, context.temp_allocator)
@@ -270,7 +265,7 @@ copy_song :: proc(anchors: ^tls.Trust_Anchors, pack: ^Pack, index: int, destinat
 	}
 
 	progress({step = .Fetching, done = total - 1, total = total})
-	chart_name := last_part(pack.entries[chart].name)
+	chart_name := found_chart.sm_name
 	if write_problem := write_file(folder, chart_name, transmute([]u8)chart_text); write_problem != "" {
 		return notes, {fmt.tprintf("COULD NOT WRITE %s", strings.to_upper(chart_name, context.temp_allocator)), write_problem}
 	}
@@ -331,6 +326,46 @@ Copy_Notes :: struct {
 	real_seconds:     f64,
 	sync:             Song_Sync,
 	music_found:      string, // when the chart's #MUSIC named a file the folder doesn't have: the one used
+	from_ssc:         bool,   // the .sm was made from the song's .ssc
+	charts_left_out:  int,    // .ssc charts whose own timing differed from the hardest chart's
+}
+
+// A song's chart as the cabinet will read it: its .sm, or one made from its .ssc.
+Song_Chart :: struct {
+	text:            string, // heap
+	entry:           int,    // the .sm or .ssc in the pack
+	sm_name:         string, // what the .sm is called on the stick (an .ssc's name with .sm)
+	from_ssc:        bool,
+	charts_left_out: int,
+}
+
+// `keep` keeps the fetched file in the preview cache (fetch_entry_cached).
+read_song_chart :: proc(anchors: ^tls.Trust_Anchors, pack: ^Pack, song: Song, keep: bool) -> (found: Song_Chart, problem: Pack_Problem) {
+	sm, ssc := -1, -1
+	for entry_index in song.files {
+		switch strings.to_lower(extension_of(pack.entries[entry_index].name), context.temp_allocator) {
+		case ".sm":  if sm < 0 do sm = entry_index
+		case ".ssc": if ssc < 0 do ssc = entry_index
+		}
+	}
+	found.entry = sm if sm >= 0 else ssc
+	if found.entry < 0 do return {}, {"THIS SONG HAS NO .SM OR .SSC CHART", "ITG2 READS .SM; .DWI AND OTHERS AREN'T CONVERTED"}
+	bytes, fetch_problem := fetch_entry_cached(anchors, pack, found.entry, keep = keep)
+	if fetch_problem.what != "" do return {}, fetch_problem
+	name := last_part(pack.entries[found.entry].name)
+	if sm >= 0 {
+		found.text = string(bytes)
+		found.sm_name = name
+		return found, {}
+	}
+	defer delete(bytes)
+	result, convert_problem := chart.ssc_to_sm(string(bytes))
+	if convert_problem != .None do return {}, {"ITS .SSC HAS NO CHARTS", strings.to_upper(name, context.temp_allocator)}
+	found.text = result.sm
+	found.sm_name = strings.concatenate({name[:len(name) - len(".ssc")], ".sm"}, context.temp_allocator)
+	found.from_ssc = true
+	found.charts_left_out = result.charts_left_out
+	return found, {}
 }
 
 // How the chart's notes sit on its music (audio/sync_match.odin), and the #OFFSET that would put them
@@ -497,35 +532,34 @@ trim_preview_cache :: proc(folder: string) {
 
 // A song's row details, from its chart: difficulties, tempo, length. Fixed size (no memory to free).
 Song_Info_Text :: struct {
-	state:   Song_Info_State,
-	summary: chart.Summary,
+	state:           Song_Info_State,
+	summary:         chart.Summary,
+	charts_left_out: int, // from an .ssc: charts whose own timing differed from the hardest chart's
 }
 
 Song_Info_State :: enum u8 {
 	Unknown,  // not read yet
 	Read,
-	No_Sm,    // only .ssc/.dwi: the cabinet can't use it
+	No_Sm,    // no .sm or .ssc (only .dwi or others): the cabinet can't use it
 	Failed,   // the chart couldn't be fetched or read
 }
 
-// Reads the song's .sm (kept in the preview cache) for its row.
+// Reads the song's .sm, or the one its .ssc makes (kept in the preview cache), for its row.
 song_info :: proc(anchors: ^tls.Trust_Anchors, pack: ^Pack, index: int) -> (info: Song_Info_Text) {
 	song := pack.songs[index]
-	sm := -1
+	has_chart := false
 	for entry_index in song.files {
-		if strings.to_lower(extension_of(pack.entries[entry_index].name), context.temp_allocator) == ".sm" {
-			sm = entry_index
-			break
-		}
+		extension := strings.to_lower(extension_of(pack.entries[entry_index].name), context.temp_allocator)
+		if extension == ".sm" || extension == ".ssc" do has_chart = true
 	}
-	if sm < 0 do return {state = .No_Sm}
-	bytes, problem := fetch_entry_cached(anchors, pack, sm, keep = true)
+	if !has_chart do return {state = .No_Sm}
+	found, problem := read_song_chart(anchors, pack, song, keep = true)
 	if problem.what != "" do return {state = .Failed}
-	defer delete(bytes)
-	timing, ok := chart.read_timing(string(bytes))
+	defer delete(found.text)
+	timing, ok := chart.read_timing(found.text)
 	if !ok do return {state = .Failed}
 	defer chart.timing_destroy(&timing)
-	return {state = .Read, summary = chart.summary(string(bytes), timing)}
+	return {state = .Read, summary = chart.summary(found.text, timing), charts_left_out = found.charts_left_out}
 }
 
 // What a preview plays: the song's audio, where its preview starts, and the chart's beats for the
@@ -568,20 +602,13 @@ preview_from_chart :: proc(chart_text, music_name: string, sound: []u8) -> (prev
 	return preview, {}
 }
 
-// The song's #MUSIC and #SAMPLESTART, from its .sm (or .ssc, which has the same tags).
+// The song's #MUSIC and #SAMPLESTART, from its .sm (or the one its .ssc makes).
 preview_song :: proc(anchors: ^tls.Trust_Anchors, pack: ^Pack, index: int) -> (preview: Preview, problem: Pack_Problem) {
 	song := pack.songs[index]
-	chart_entry := -1
-	for wanted in ([?]string{".sm", ".ssc"}) {
-		for entry_index in song.files {
-			if chart_entry < 0 && strings.to_lower(extension_of(pack.entries[entry_index].name), context.temp_allocator) == wanted do chart_entry = entry_index
-		}
-	}
-	if chart_entry < 0 do return {}, {"THIS SONG HAS NO .SM OR .SSC CHART", ""}
-	chart_bytes, chart_problem := fetch_entry_cached(anchors, pack, chart_entry, keep = true)
+	found, chart_problem := read_song_chart(anchors, pack, song, keep = true)
 	if chart_problem.what != "" do return {}, chart_problem
-	defer delete(chart_bytes)
-	chart_text := string(chart_bytes)
+	defer delete(found.text)
+	chart_text := found.text
 
 	music_name := ""
 	for reference in chart_references(chart_text) do if reference.tag == "MUSIC" do music_name = reference.name
