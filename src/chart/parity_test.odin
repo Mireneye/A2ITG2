@@ -85,6 +85,9 @@ analysis_of_known_charts :: proc(t: ^testing.T) {
 			fmt.printfln("%s %s %d: %d steps, peak %.1f nps, stream %d (tech %d) | XO %d FS %d SS %d BR %d DS %d JA %d | %s",
 				path, c.steps_type, c.meter, a.steps, a.peak_nps, a.stream_measures, a.tech_stream_measures,
 				tc[.Crossover], tc[.Footswitch], tc[.Sideswitch], tc[.Bracket], tc[.Doublestep], tc[.Jack], a.breakdown)
+			marked := make([dynamic]int, context.temp_allocator)
+			for m, i in a.measures do if m.burst > 0 do append(&marked, i)
+			fmt.printfln("    burst marks at measures %v", marked[:])
 			if path == "parity/re_generate.ssc" {
 				for kind in ([?]Tech{.Bracket, .Crossover, .Footswitch}) do testing.expectf(t, tc[kind] > tc[.Sideswitch] && tc[kind] > tc[.Doublestep], "%v should lead", kind)
 			}

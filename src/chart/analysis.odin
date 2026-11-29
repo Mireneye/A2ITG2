@@ -13,6 +13,8 @@ are tech (parity.odin).
 import "core:strings"
 
 STREAM_MIN_STEPS :: 16
+BURST_ROWS :: 4      // a burst: this many steps in a row ...
+BURST_SPACING :: 1.0 / 6 // ... each at most this many beats after the last: 24ths or faster
 TECH_RUN_SHARE :: 0.25 // from the test charts: tech streams run 25-38% tech rows, plain ones under 15%
 
 Chart_Ref :: struct {
@@ -131,12 +133,14 @@ Measure :: struct {
 	tech:    int, // of them, rows with tech
 	jumps:   int, // of them, rows with two arrows or more, or a hold or roll start
 	seconds: f64, // how long the measure lasts
+	burst:   f64, // steps per second of its fastest burst (faster than 16ths, see BURST_SPACING); 0 if none
 }
 
 Chart_Analysis :: struct {
 	steps, jumps, hands, holds, rolls, mines: int,
 	tech_counts:                              [Tech]int,
-	peak_nps:                                 f64,
+	peak_nps:                                 f64, // the busiest measure's steps per second
+	peak_burst:                               f64, // the fastest burst's, for the graph's scale
 	stream_measures, tech_stream_measures:    int,
 	breakdown:                                string, // "16 (4) 8*"
 	measures:                                 []Measure,
@@ -194,6 +198,30 @@ analyse_chart :: proc(chart: Chart_Ref, t: Timing, allocator := context.allocato
 		i = j
 	}
 	for m in measures do if m.seconds > 0 do a.peak_nps = max(a.peak_nps, f64(m.steps) / m.seconds)
+
+	// Bursts: BURST_ROWS steps in a row, each 24ths or closer after the last (faster than the 16ths streams
+	// are made of), starting in the measure. Counted in beats, so they follow the tempo.
+	row_seconds := make([dynamic]f64, context.temp_allocator)
+	row_beats := make([dynamic]f64, context.temp_allocator)
+	for i := 0; i < len(notes); {
+		j := i
+		arrows := false
+		for ; j < len(notes) && notes[j].beat == notes[i].beat; j += 1 do if notes[j].kind == .Tap || notes[j].kind == .Hold do arrows = true
+		if arrows {
+			append(&row_seconds, notes[i].second)
+			append(&row_beats, notes[i].beat)
+		}
+		i = j
+	}
+	for r := 0; r + BURST_ROWS - 1 < len(row_seconds); r += 1 {
+		if row_beats[r + BURST_ROWS - 1] - row_beats[r] > f64(BURST_ROWS - 1) * BURST_SPACING + 1e-6 do continue
+		span := row_seconds[r + BURST_ROWS - 1] - row_seconds[r]
+		if span <= 0 do continue
+		rate := f64(BURST_ROWS - 1) / span
+		m := min(int(row_beats[r] / 4), measure_count - 1)
+		measures[m].burst = max(measures[m].burst, rate)
+		a.peak_burst = max(a.peak_burst, rate)
+	}
 	a.measures = measures
 
 	// The stream breakdown.

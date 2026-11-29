@@ -745,34 +745,48 @@ draw_song_page :: proc(l: Layout) {
 		// The density graph.
 		graph_height := canvas.height / 6
 		graph_left, graph_width := margin, canvas.width - 2 * margin
-		if y + graph_height > content_top && y < l.bottom && len(a.measures) > 0 && a.peak_nps > 0 {
+		// Bars: each measure's average steps per second. Marks: how fast its bursts (faster than 16ths) go.
+		// Both on one scale, up to the fastest burst in the chart.
+		scale_nps := max(a.peak_nps, a.peak_burst)
+		if y + graph_height > content_top && y < l.bottom && len(a.measures) > 0 && scale_nps > 0 {
 			fill_rect(canvas, graph_left, y, graph_width, graph_height, COLOR_ROW_ALT)
 			for m, i in a.measures {
 				if m.steps == 0 || m.seconds <= 0 do continue
 				x0 := graph_left + i * graph_width / len(a.measures)
 				x1 := graph_left + (i + 1) * graph_width / len(a.measures)
 				w := max(x1 - x0 - (1 if x1 - x0 > 2 else 0), 1)
-				height := int(f64(graph_height) * (f64(m.steps) / m.seconds) / a.peak_nps)
+				average := f64(m.steps) / m.seconds
+				height := int(f64(graph_height) * average / scale_nps)
 				tech_h := height * m.tech / m.steps
 				jump_h := height * min(m.jumps, m.steps - m.tech) / m.steps
 				bottom := y + graph_height
 				fill_rect(canvas, x0, bottom - height, w, height - tech_h - jump_h, COLOR_PLAIN)
 				fill_rect(canvas, x0, bottom - height + (height - tech_h - jump_h), w, jump_h, COLOR_JUMPS)
 				fill_rect(canvas, x0, bottom - tech_h, w, tech_h, COLOR_TECH)
+				if m.burst > 0 {
+					mark_y := bottom - int(f64(graph_height) * min(m.burst / scale_nps, 1))
+					fill_rect(canvas, x0, mark_y, w, max(scale, 2), COLOR_TEXT)
+				}
 			}
 		}
 		y += graph_height + scale
-		// The legend, in the graph's colours.
-		if y + line > content_top && y < l.bottom {
-			x := margin
-			for item in ([3]struct {
-					color: u32,
-					label: string,
-				}{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP/HOLD"}, {COLOR_PLAIN, "STEPS"}}) {
+		// The legend, in the graph's colours, wrapping onto a second line on narrow screens.
+		Legend :: struct {
+			color: u32,
+			label: string,
+		}
+		x := margin
+		for item in ([4]Legend{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP"}, {COLOR_PLAIN, "STEP"}, {COLOR_TEXT, "BURST"}}) {
+			width := (len(item.label) + 4) * CELL_WIDTH * scale
+			if x > margin && x + width > canvas.width - margin {
+				x = margin
+				y += line
+			}
+			if y + line > content_top && y < l.bottom {
 				fill_rect(canvas, x, y + scale, CELL_WIDTH * scale, GLYPH_HEIGHT * scale - scale, item.color)
 				draw_text(canvas, item.label, x + 2 * CELL_WIDTH * scale, y, scale, COLOR_DIM)
-				x += (len(item.label) + 4) * CELL_WIDTH * scale
 			}
+			x += width
 		}
 		y += line + scale * 2
 
