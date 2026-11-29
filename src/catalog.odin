@@ -34,6 +34,7 @@ Search_Kind :: enum u8 {
 	Song_Title,
 	Artist,
 	Chart_Author,
+	Starred, // the packs the user starred, kept on the phone (no search)
 }
 
 SEARCH_KIND_LABEL := [Search_Kind]string{
@@ -41,6 +42,7 @@ SEARCH_KIND_LABEL := [Search_Kind]string{
 	.Song_Title   = "SONG TITLE",
 	.Artist       = "ARTIST",
 	.Chart_Author = "CHART AUTHOR",
+	.Starred      = "STARRED PACK",
 }
 
 // The site's names for the searches it runs.
@@ -50,6 +52,7 @@ SEARCH_KIND_API := [Search_Kind]string{
 	.Song_Title   = "title",
 	.Artist       = "artist",
 	.Chart_Author = "credit",
+	.Starred      = "", // never sent: starred packs are listed from the phone
 }
 
 Catalog_Pack :: struct {

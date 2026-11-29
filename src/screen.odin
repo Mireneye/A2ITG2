@@ -37,6 +37,7 @@ SEARCH_BUTTON_LABEL := [Search_Kind]string{
 	.Song_Title   = "TITLE",
 	.Artist       = "ARTIST",
 	.Chart_Author = "AUTHOR",
+	.Starred      = GLYPH_STAR_TEXT,
 }
 
 text_scale :: proc(app: ^glue.android_app) -> int {
@@ -133,32 +134,45 @@ draw_packs_page :: proc(l: Layout) {
 		if top + l.list_row <= list_top || top >= l.bottom do continue
 		fill_rect(canvas, 0, top, canvas.width, l.list_row, u32(COLOR_ROW_ALT) if i % 2 == 1 else u32(COLOR_BACKGROUND))
 		name := strings.to_upper(result.name, context.temp_allocator)
+		draw_star_button(l, top, list_top, i, is_starred(result.id))
+		columns := name_columns(canvas.width, scale)
 		if result.matched != "" {
 			// PACK NAME
 			// -- SONG TITLE
-			draw_two_lines(l, top, name, fmt.tprintf("-- %s", strings.to_upper(result.matched, context.temp_allocator)), COLOR_DIM, COLOR_TEXT)
+			draw_two_lines(l, top, name, fmt.tprintf("-- %s", strings.to_upper(result.matched, context.temp_allocator)), COLOR_DIM, COLOR_TEXT, columns, columns)
 		} else {
 			details := fmt.tprintf("%s  %d SONGS%s", size_text(result.bytes), result.songs, "  SM5" if result.needs_sm5 else "")
-			draw_two_lines(l, top, name, details, COLOR_TEXT, COLOR_DIM)
+			draw_two_lines(l, top, name, details, COLOR_TEXT, COLOR_DIM, columns, columns)
 		}
 		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), target = Pack_Tap{index = i}})
 	}
 	if len(state.results) == 0 {
-		draw_text(canvas, "NO PACKS FOUND YET.", MARGIN_CELLS * CELL_WIDTH * scale, list_top + 3 * scale, scale, COLOR_DIM)
+		message := "NO STARRED PACKS YET." if state.search_kind == .Starred else "NO PACKS FOUND YET."
+		draw_text(canvas, message, MARGIN_CELLS * CELL_WIDTH * scale, list_top + 3 * scale, scale, COLOR_DIM)
 	}
 	fill_rect(canvas, 0, kind_top, canvas.width, list_top - kind_top, COLOR_BACKGROUND)
 
-	// What to search by: four buttons, the chosen one lit.
-	labels: [len(Search_Kind)]string
-	for kind in Search_Kind do labels[int(kind)] = SEARCH_BUTTON_LABEL[kind]
-	draw_buttons(l, kind_top, labels[:], int(state.search_kind), proc(i: int) -> Tap_Target { return Pick_Search_Kind{kind = Search_Kind(i)} })
+	// What to search by: four buttons, the chosen one lit, and the starred packs' square at the right.
+	star_width := l.list_row // as wide as the stars on the rows below it
+	labels: [len(Search_Kind) - 1]string
+	for kind in Search_Kind do if kind != .Starred do labels[int(kind)] = SEARCH_BUTTON_LABEL[kind]
+	draw_buttons(l, kind_top, labels[:], int(state.search_kind), proc(i: int) -> Tap_Target { return Pick_Search_Kind{kind = Search_Kind(i)} }, canvas.width - star_width)
+	starred := state.search_kind == .Starred
+	fill_rect(canvas, canvas.width - star_width + scale, kind_top, star_width - 2 * scale, l.row - scale, COLOR_ACTIVE if starred else COLOR_HEADER)
+	star := GLYPH_STAR_TEXT
+	draw_text(canvas, star, canvas.width - star_width + (star_width - CELL_WIDTH * scale) / 2, kind_top + (l.row - scale - GLYPH_HEIGHT * scale) / 2, scale, COLOR_TEXT if starred else COLOR_DIM)
+	append(&state.hits, Hit{top = kind_top, bottom = kind_top + l.row, left = canvas.width - star_width, right = canvas.width, target = Pick_Search_Kind{kind = .Starred}})
 
-	// The search text: tap to type (Android's keyboard, in a dialog).
-	fill_rect(canvas, 0, query_top, canvas.width, l.row - scale, COLOR_KEY)
-	typed := strings.to_upper(state.query, context.temp_allocator)
-	shown := fmt.tprintf("> %s", typed) if typed != "" else "> TAP HERE TO SEARCH"
-	draw_line(l, query_top, l.row - scale, shown, COLOR_TEXT if typed != "" else COLOR_DIM)
-	append(&state.hits, Hit{top = query_top, bottom = query_top + l.row, target = Edit_Query{}})
+	// The search text: tap to type (Android's keyboard, in a dialog). The starred list has nothing to search.
+	fill_rect(canvas, 0, query_top, canvas.width, l.row - scale, COLOR_HEADER if starred else COLOR_KEY)
+	if starred {
+		draw_line(l, query_top, l.row - scale, fmt.tprintf("%d STARRED PACKS", len(state.starred)), COLOR_DIM)
+	} else {
+		typed := strings.to_upper(state.query, context.temp_allocator)
+		shown := fmt.tprintf("> %s", typed) if typed != "" else "> TAP HERE TO SEARCH"
+		draw_line(l, query_top, l.row - scale, shown, COLOR_TEXT if typed != "" else COLOR_DIM)
+		append(&state.hits, Hit{top = query_top, bottom = query_top + l.row, target = Edit_Query{}})
+	}
 }
 
 @(private = "file")
@@ -349,6 +363,18 @@ draw_play_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (l
 	return left
 }
 
+// A pack row's star, a square at its right end: lit when the pack is starred. Tapping stars or unstars it.
+@(private = "file")
+draw_star_button :: proc(l: Layout, top, list_top, index: int, starred: bool) {
+	scale := l.scale
+	width := l.list_row
+	left := l.canvas.width - width
+	fill_rect(l.canvas, left + 2 * scale, top + 2 * scale, width - 4 * scale, l.list_row - 4 * scale, COLOR_ACTIVE if starred else COLOR_KEY)
+	star_scale := scale * 2
+	draw_text(l.canvas, GLYPH_STAR_TEXT, left + (width - CELL_WIDTH * star_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * star_scale) / 2, star_scale, COLOR_TEXT if starred else COLOR_DIM)
+	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = l.canvas.width, target = Star_Tap{index = index}})
+}
+
 // "AS ORIGINAL", or how far the notes have moved from the original chart.
 @(private = "file")
 moved_text :: proc(song: ^Stick_Row) -> string {
@@ -412,8 +438,8 @@ panel_buttons :: proc(l: Layout, top, list_top: int, labels: []string, chosen: i
 
 // A row of equal buttons across the width; `chosen` is lit.
 @(private = "file")
-draw_buttons :: proc(l: Layout, top: int, labels: []string, chosen: int, target_of: proc(i: int) -> Tap_Target) {
-	width := l.canvas.width / len(labels)
+draw_buttons :: proc(l: Layout, top: int, labels: []string, chosen: int, target_of: proc(i: int) -> Tap_Target, total_width := -1) {
+	width := (total_width if total_width >= 0 else l.canvas.width) / len(labels)
 	for label, i in labels {
 		left := i * width
 		lit := i == chosen

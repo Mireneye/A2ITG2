@@ -55,6 +55,11 @@ each other: the chart's `#MUSIC`, `#BANNER`, `#BACKGROUND`, `#CDTITLE` and `#LYR
 So copying a song means: read its `.sm`, copy it and the files it names that sit in the song folder,
 leave out videos. ITG2 reads `.sm` only, so a song with only an `.ssc` gets an `.sm` made from it.
 
+**Starred packs.** Each pack row has a star at its right; tapping it stars or unstars the pack. The star
+square beside the search buttons lists the starred packs by name, straight from the phone (no search, no
+waiting on the site's pack list): each is kept with its name, size and song count in the private folder's
+`starred.txt`. Starred packs show a lit star wherever they appear in search results too.
+
 **An .ssc becomes the .sm StepMania 5 would save** (`src/chart/ssc.odin`). Opening an `.ssc` in SM5 and
 saving it as `.sm` is the reference: the converter is a port of SM5's reader (MsdFile, SSCLoader), its rules
 for timing segments (TimingData::AddSegment, TidyUpData), its note reader and writer (NoteDataUtil) and its

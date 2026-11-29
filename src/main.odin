@@ -63,6 +63,7 @@ LOG_TAG :: "A2ITG2"
 // The app's own private folder holds the picked folder's address and the settings between runs.
 SAVED_FOLDER_FILE :: "picked_folder.txt"
 SETTINGS_FILE     :: "settings.txt"
+STARRED_FILE      :: "starred.txt" // one starred pack per line: id, size, songs, SM5 (0/1), name; tab-separated
 
 // The audio limit, in bytes (decimal MB on screen). Players report the stock cabinet takes audio
 // under 5 MB, so the default stays a little under. ZZ-Attention: confirm on the cabinet.
@@ -124,7 +125,9 @@ Tap_Target :: union {
 	Measure_Stick,
 	Reset_Stick,
 	Delete_Stick,
+	Star_Tap,
 }
+Star_Tap          :: struct { index: int } // a pack row's star
 Show_Page         :: struct { page: Page }
 Pick_Search_Kind  :: struct { kind: Search_Kind }
 Pack_Tap          :: struct { index: int }
@@ -197,6 +200,7 @@ App_State :: struct {
 	query:         string, // as typed (heap)
 	typing:        bool,   // the text dialog is open
 	results:       []Pack_Row,
+	starred:       [dynamic]Pack_Row, // by name; names on the heap, kept in STARRED_FILE
 	results_scroll: int,
 	search_stamp:  int, // the latest search sent; older answers are dropped
 
@@ -254,6 +258,7 @@ main :: proc() {
 	state.preview_song = -1
 	state.stick_free = -1
 	load_settings()
+	load_starred()
 
 	listen_for_picker_result(app)
 	worker_start()
@@ -498,7 +503,9 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			worker_ask(Reset_Stick_Song{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), sm_id = strings.clone(row.chart.sm_id)})
 		case Pick_Search_Kind:
 			state.search_kind = target.kind
-			if state.search_kind == .Pack_Name || state.query != "" do search_now()
+			if state.search_kind == .Pack_Name || state.search_kind == .Starred || state.query != "" do search_now()
+		case Star_Tap:
+			toggle_star(state.results[target.index])
 		case Edit_Query:
 			if state.typing do return
 			if err := open_text_input(app, fmt.tprintf("Search by %s", strings.to_lower(SEARCH_KIND_LABEL[state.search_kind], context.temp_allocator)), state.query); err != "" {
@@ -611,8 +618,73 @@ handle_text_events :: proc() {
 }
 
 search_now :: proc() {
-	state.search_stamp += 1
+	state.search_stamp += 1 // an older search's answer won't replace these rows
+	if state.search_kind == .Starred {
+		show_starred(keep_scroll = false)
+		return
+	}
 	worker_ask(Search_Packs{kind = state.search_kind, query = strings.clone(state.query), stamp = state.search_stamp})
+}
+
+// The starred packs as the PACKS list (copies: the list and the starred set are freed apart).
+show_starred :: proc(keep_scroll: bool) {
+	free_pack_rows(state.results)
+	rows := make([]Pack_Row, len(state.starred))
+	for row, i in state.starred do rows[i] = {id = row.id, name = strings.clone(row.name), songs = row.songs, bytes = row.bytes, needs_sm5 = row.needs_sm5}
+	state.results = rows
+	if !keep_scroll do state.results_scroll = 0
+}
+
+is_starred :: proc(id: int) -> bool {
+	for row in state.starred do if row.id == id do return true
+	return false
+}
+
+toggle_star :: proc(row: Pack_Row) {
+	for starred, i in state.starred {
+		if starred.id != row.id do continue
+		delete(starred.name)
+		ordered_remove(&state.starred, i)
+		save_starred()
+		if state.search_kind == .Starred do show_starred(keep_scroll = true)
+		return
+	}
+	at := len(state.starred)
+	for starred, i in state.starred {
+		if strings.to_lower(row.name, context.temp_allocator) < strings.to_lower(starred.name, context.temp_allocator) {
+			at = i
+			break
+		}
+	}
+	inject_at(&state.starred, at, Pack_Row{id = row.id, name = strings.clone(row.name), songs = row.songs, bytes = row.bytes, needs_sm5 = row.needs_sm5})
+	save_starred()
+}
+
+load_starred :: proc() {
+	text, err := os.read_entire_file(fmt.tprintf("%s/%s", state.private_dir, STARRED_FILE), context.temp_allocator)
+	if err != nil do return
+	lines := string(text)
+	for line in strings.split_lines_iterator(&lines) {
+		fields := strings.split_n(line, "\t", 5, context.temp_allocator)
+		if len(fields) != 5 do continue
+		id, id_ok := strconv.parse_int(fields[0])
+		bytes, _ := strconv.parse_i64(fields[1])
+		songs, _ := strconv.parse_int(fields[2])
+		if !id_ok || is_starred(id) do continue
+		append(&state.starred, Pack_Row{id = id, bytes = bytes, songs = songs, needs_sm5 = fields[3] == "1", name = strings.clone(fields[4])})
+	}
+}
+
+save_starred :: proc() {
+	text := strings.builder_make(context.temp_allocator)
+	for row in state.starred {
+		name, _ := strings.replace_all(row.name, "\t", " ", context.temp_allocator)
+		name, _ = strings.replace_all(name, "\n", " ", context.temp_allocator)
+		fmt.sbprintf(&text, "%d\t%d\t%d\t%d\t%s\n", row.id, row.bytes, row.songs, 1 if row.needs_sm5 else 0, name)
+	}
+	if err := os.write_entire_file(fmt.tprintf("%s/%s", state.private_dir, STARRED_FILE), text.buf[:]); err != nil {
+		say(.Bad, "COULD NOT SAVE THE STARRED PACKS.")
+	}
 }
 
 free_pack_rows :: proc(rows: []Pack_Row) {
