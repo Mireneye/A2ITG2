@@ -21,7 +21,8 @@
 | `src/confirm.odin` | Asking before something that can't be undone (deleting, replacing): Android's own dialog |
 | `src/insets.odin` | How much of the window the phone's status and navigation bars cover |
 | `src/fling.odin` | Lists that glide on after a swipe and slow to a stop |
-| `src/song_page.odin` | The song page: one song's charts analysed, opened from a row's I button |
+| `src/song_page.odin` | The song page: one song's charts analysed, opened from a row's I button; `File_Sync`, a file's own timing numbers |
+| `src/compare.odin` | The compare page's state: two songs tagged from rows' tag buttons, analysed when tagged; drawn by `draw_compare_page` in `screen.odin` |
 | `src/tls/` | TLS 1.3/1.2 client, copied from Weaving Mirage (see `docs/VENDORED.md`) |
 | `src/inflate/` | Deflate decoder, copied from Folding Mirage (see `docs/VENDORED.md`) |
 | `app/AndroidManifest.xml` | The app's package name, its activity (`OdinActivity`), library name (`a2itg2`), internet permission |

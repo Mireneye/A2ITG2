@@ -132,9 +132,17 @@ Tap_Target :: union {
 	Info_Tap,
 	Close_Song_Page,
 	Pick_Chart,
+	Tag_Tap,
+	Close_Compare,
+	Clear_Compare,
+	Pick_Compare_Chart,
 }
 Info_Tap          :: struct { index: int, page: Page } // a row's i button: the song page
 Close_Song_Page   :: struct {}
+Tag_Tap           :: struct { index: int, page: Page } // a row's tag button: compare two songs (compare.odin)
+Close_Compare     :: struct {}
+Clear_Compare     :: struct {}
+Pick_Compare_Chart :: struct { side, index: int } // a tab on the compare page
 Pick_Chart        :: struct { index: int } // a tab on the song page
 Edit_Song_Filter  :: struct {} // the SONGS page's search row
 Clear_Song_Filter :: struct {}
@@ -238,6 +246,7 @@ App_State :: struct {
 	dragging:      bool,
 	fling:         Fling, // a list gliding on after a swipe (fling.odin)
 	song_page:     Song_Page, // one song's charts analysed, over SONGS or SYNC (song_page.odin)
+	compare:       Compare,   // two tagged songs side by side, over SONGS or SYNC (compare.odin)
 	song_filter:   string, // the SONGS page's search: only songs with every word of it are listed (heap)
 	typing_for:    Typing_For,
 
@@ -418,7 +427,8 @@ handle_worker_messages :: proc() {
 			free_pack_rows(state.results)
 			state.results, state.results_scroll = m.rows, 0
 		case Song_Analysed:
-			song_page_answer(m)
+			if m.compare do compare_answer(m)
+			else do song_page_answer(m)
 		case Song_Info_Ready:
 			if m.pack_id == state.pack_id && m.index < len(state.songs) do state.songs[m.index].info = m.info
 		case Stick_Names:
@@ -488,6 +498,7 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 		switch target in hit.target {
 		case Show_Page:
 			close_song_page()
+			close_compare_page()
 			state.page = target.page
 			if state.page == .Sync do list_stick() // the stick may have changed (copies, the PC)
 		case Reload_Stick:
@@ -545,6 +556,21 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			close_song_page()
 		case Pick_Chart:
 			state.song_page.tab = target.index
+		case Tag_Tap:
+			if target.page == .Songs && target.index < len(state.songs) {
+				name := state.songs[target.index].name
+				compare_tag_tap(compare_key_song(state.pack_name, name), name, state.pack_name, Analyse_Song{pack_id = state.pack_id, index = target.index})
+			} else if target.page == .Sync && target.index < len(state.stick_rows) {
+				song := state.stick_rows[target.index].song
+				compare_tag_tap(compare_key_stick(song.folder_id), song.name, "STICK", Analyse_Song{index = target.index, tree = strings.clone(state.folder), folder_id = strings.clone(song.folder_id)})
+			}
+		case Close_Compare:
+			close_compare_page()
+		case Clear_Compare:
+			compare_clear()
+			say(.Good, "COMPARISON CLEARED")
+		case Pick_Compare_Chart:
+			state.compare.tags[target.side].tab = target.index
 		case Edit_Song_Filter:
 			if state.typing do return
 			if err := open_text_input(app, "Search this pack", state.song_filter); err != "" {
@@ -1041,9 +1067,12 @@ on_app_cmd :: proc(app: ^glue.android_app, cmd: i32) {
 
 on_input_event :: proc(app: ^glue.android_app, event: ^android.AInputEvent) -> i32 {
 	if android.AInputEvent_getType(event) == .KEY {
-		// Back closes the song page; otherwise Back and other keys keep their usual behaviour.
-		if android.AKeyEvent_getKeyCode(event) == .BACK && state.song_page.open {
-			if android.AKeyEvent_getAction(event) == .UP do close_song_page()
+		// Back closes the song page or the compare page; otherwise Back and other keys keep their usual behaviour.
+		if android.AKeyEvent_getKeyCode(event) == .BACK && (state.song_page.open || state.compare.open) {
+			if android.AKeyEvent_getAction(event) == .UP {
+				if state.song_page.open do close_song_page()
+				else do close_compare_page()
+			}
 			return 1
 		}
 		return 0

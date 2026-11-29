@@ -108,6 +108,8 @@ draw :: proc(app: ^glue.android_app) {
 	// The page first: the shared rows above are drawn after, over anything scrolled under them.
 	if state.song_page.open {
 		draw_song_page(l)
+	} else if state.compare.open {
+		draw_compare_page(l)
 	} else {
 		switch state.page {
 		case .Packs: draw_packs_page(l)
@@ -241,7 +243,8 @@ draw_songs_page :: proc(l: Layout) {
 		}
 
 		draw_play_button(l, top, list_top, i, .Songs)
-		button_left := draw_info_button(l, top, list_top, i, .Songs)
+		draw_info_button(l, top, list_top, i, .Songs)
+		button_left := draw_tag_button(l, top, list_top, i, .Songs, compare_tagged(compare_key_song(state.pack_name, song.name)))
 
 		mark := sync_mark(song.sync) if i != state.copying else ""
 		mark_width := (len(mark) + 2) * CELL_WIDTH * scale if mark != "" else 0
@@ -347,6 +350,7 @@ draw_sync_page :: proc(l: Layout) {
 		if i == state.preview_song && state.preview_page == .Sync && state.preview == .Fetching do details = "READING THE SONG ..."
 		draw_play_button(l, top, list_top, i, .Sync)
 		draw_info_button(l, top, list_top, i, .Sync)
+		draw_tag_button(l, top, list_top, i, .Sync, compare_tagged(compare_key_stick(song.song.folder_id)))
 		draw_wrapped_row(l, top, name_lines, details, COLOR_TEXT, COLOR_DIM, columns_for_name)
 		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + base, l.bottom), target = Stick_Song_Tap{index = i}})
 		if open && song.opened do draw_sync_panel(l, top + base + scale, list_top, &song)
@@ -401,6 +405,20 @@ draw_info_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (l
 	symbol_scale := scale * 2
 	draw_text(l.canvas, "I", left + (width - CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT)
 	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Info_Tap{index = index, page = page}})
+	return left
+}
+
+// A song row's tag button, left of its i button: lit while the song is tagged for the compare page.
+// Returns its left edge.
+@(private = "file")
+draw_tag_button :: proc(l: Layout, top, list_top, index: int, page: Page, tagged: bool) -> (left: int) {
+	scale := l.scale
+	width := l.list_row
+	left = l.canvas.width - 3 * width
+	fill_rect(l.canvas, left + 2 * scale, top + 2 * scale, width - 4 * scale, l.list_row - 4 * scale, COLOR_ACTIVE if tagged else COLOR_KEY)
+	symbol_scale := scale * 2
+	draw_text(l.canvas, GLYPH_TAG_TEXT, left + (width - CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT if tagged else COLOR_DIM)
+	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Tag_Tap{index = index, page = page}})
 	return left
 }
 
@@ -509,9 +527,9 @@ draw_two_lines :: proc(l: Layout, top: int, first, second: string, first_color, 
 	draw_text(l.canvas, fit(second, second_columns if second_columns >= 0 else l.columns), margin, y + CELL_HEIGHT * l.scale, l.scale, second_color)
 }
 
-// Text columns left for a name: the row's width less its square buttons (play and i on song rows, the
+// Text columns left for a name: the row's width less its square buttons (play, i and tag on song rows, the
 // star on pack rows).
-name_columns :: proc(canvas_width, scale: int, buttons := 2) -> int {
+name_columns :: proc(canvas_width, scale: int, buttons := 3) -> int {
 	columns := canvas_width / (CELL_WIDTH * scale) - 2 * MARGIN_CELLS
 	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // each button is a square as tall as a two-line row
 	return columns + MARGIN_CELLS - buttons * list_row / (CELL_WIDTH * scale) - 1
@@ -686,6 +704,71 @@ folder_label :: proc(address: string) -> string {
 	return strings.to_upper(path, context.temp_allocator)
 }
 
+// A chart's density graph at `y`: one bar per measure, as tall as its average steps per second on a scale
+// up to `scale_nps`, split into tech, jumps and holds, and plain steps, with a white mark at its fastest
+// burst. With `span_seconds` 0 the measures share the width evenly; otherwise each is as wide as it lasts,
+// the width being `span_seconds` (the compare page puts two charts on one time scale so).
+@(private = "file")
+draw_density_graph :: proc(l: Layout, y, graph_height: int, a: chart.Chart_Analysis, scale_nps, span_seconds: f64) {
+	canvas, scale := l.canvas, l.scale
+	margin := MARGIN_CELLS * CELL_WIDTH * scale
+	graph_left, graph_width := margin, canvas.width - 2 * margin
+	fill_rect(canvas, graph_left, y, graph_width, graph_height, COLOR_ROW_ALT)
+	if len(a.measures) == 0 || scale_nps <= 0 do return
+	start := 0.0
+	for m, i in a.measures {
+		x0, x1: int
+		if span_seconds > 0 {
+			x0 = graph_left + int(f64(graph_width) * start / span_seconds)
+			x1 = graph_left + int(f64(graph_width) * (start + m.seconds) / span_seconds)
+		} else {
+			x0 = graph_left + i * graph_width / len(a.measures)
+			x1 = graph_left + (i + 1) * graph_width / len(a.measures)
+		}
+		start += max(m.seconds, 0)
+		if m.steps == 0 || m.seconds <= 0 do continue
+		w := max(x1 - x0 - (1 if x1 - x0 > 2 else 0), 1)
+		average := f64(m.steps) / m.seconds
+		height := int(f64(graph_height) * min(average / scale_nps, 1))
+		tech_h := height * m.tech / m.steps
+		jump_h := height * min(m.jumps, m.steps - m.tech) / m.steps
+		bottom := y + graph_height
+		fill_rect(canvas, x0, bottom - height, w, height - tech_h - jump_h, COLOR_PLAIN)
+		fill_rect(canvas, x0, bottom - height + (height - tech_h - jump_h), w, jump_h, COLOR_JUMPS)
+		fill_rect(canvas, x0, bottom - tech_h, w, tech_h, COLOR_TECH)
+		if m.burst > 0 {
+			mark_y := bottom - int(f64(graph_height) * min(m.burst / scale_nps, 1))
+			fill_rect(canvas, x0, mark_y, w, max(scale, 2), COLOR_TEXT)
+		}
+	}
+}
+
+// The graph's legend, in its colours, wrapping onto a second line on narrow screens.
+@(private = "file")
+draw_graph_legend :: proc(l: Layout, y: ^int, content_top: int) {
+	canvas, scale := l.canvas, l.scale
+	margin := MARGIN_CELLS * CELL_WIDTH * scale
+	line := CELL_HEIGHT * scale + 2 * scale
+	Legend :: struct {
+		color: u32,
+		label: string,
+	}
+	x := margin
+	for item in ([4]Legend{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP"}, {COLOR_PLAIN, "STEP"}, {COLOR_TEXT, "BURST"}}) {
+		width := (len(item.label) + 4) * CELL_WIDTH * scale
+		if x > margin && x + width > canvas.width - margin {
+			x = margin
+			y^ += line
+		}
+		if y^ + line > content_top && y^ < l.bottom {
+			fill_rect(canvas, x, y^ + scale, CELL_WIDTH * scale, GLYPH_HEIGHT * scale - scale, item.color)
+			draw_text(canvas, item.label, x + 2 * CELL_WIDTH * scale, y^, scale, COLOR_DIM)
+		}
+		x += width
+	}
+	y^ += line + scale * 2
+}
+
 // The song page (song_page.odin): BACK, the name, a tab per chart, then the chosen chart's numbers, its
 // density graph (one bar per measure, as tall as its steps per second, split into tech, jumps and holds,
 // and plain steps), the stream breakdown and the counts. Scrolls when it's taller than the screen.
@@ -693,8 +776,6 @@ folder_label :: proc(address: string) -> string {
 draw_song_page :: proc(l: Layout) {
 	canvas, scale := l.canvas, l.scale
 	p := &state.song_page
-	margin := MARGIN_CELLS * CELL_WIDTH * scale
-	line := CELL_HEIGHT * scale + 2 * scale
 	back_top := l.top
 	content_top := back_top + l.row
 	y := content_top - p.scroll
@@ -742,53 +823,12 @@ draw_song_page :: proc(l: Layout) {
 		}
 		y += scale * 3
 
-		// The density graph.
+		// The density graph: bars are each measure's average steps per second, marks how fast its bursts
+		// (faster than 16ths) go, both on one scale up to the fastest burst in the chart.
 		graph_height := canvas.height / 6
-		graph_left, graph_width := margin, canvas.width - 2 * margin
-		// Bars: each measure's average steps per second. Marks: how fast its bursts (faster than 16ths) go.
-		// Both on one scale, up to the fastest burst in the chart.
-		scale_nps := max(a.peak_nps, a.peak_burst)
-		if y + graph_height > content_top && y < l.bottom && len(a.measures) > 0 && scale_nps > 0 {
-			fill_rect(canvas, graph_left, y, graph_width, graph_height, COLOR_ROW_ALT)
-			for m, i in a.measures {
-				if m.steps == 0 || m.seconds <= 0 do continue
-				x0 := graph_left + i * graph_width / len(a.measures)
-				x1 := graph_left + (i + 1) * graph_width / len(a.measures)
-				w := max(x1 - x0 - (1 if x1 - x0 > 2 else 0), 1)
-				average := f64(m.steps) / m.seconds
-				height := int(f64(graph_height) * average / scale_nps)
-				tech_h := height * m.tech / m.steps
-				jump_h := height * min(m.jumps, m.steps - m.tech) / m.steps
-				bottom := y + graph_height
-				fill_rect(canvas, x0, bottom - height, w, height - tech_h - jump_h, COLOR_PLAIN)
-				fill_rect(canvas, x0, bottom - height + (height - tech_h - jump_h), w, jump_h, COLOR_JUMPS)
-				fill_rect(canvas, x0, bottom - tech_h, w, tech_h, COLOR_TECH)
-				if m.burst > 0 {
-					mark_y := bottom - int(f64(graph_height) * min(m.burst / scale_nps, 1))
-					fill_rect(canvas, x0, mark_y, w, max(scale, 2), COLOR_TEXT)
-				}
-			}
-		}
+		if y + graph_height > content_top && y < l.bottom do draw_density_graph(l, y, graph_height, a, max(a.peak_nps, a.peak_burst), 0)
 		y += graph_height + scale
-		// The legend, in the graph's colours, wrapping onto a second line on narrow screens.
-		Legend :: struct {
-			color: u32,
-			label: string,
-		}
-		x := margin
-		for item in ([4]Legend{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP"}, {COLOR_PLAIN, "STEP"}, {COLOR_TEXT, "BURST"}}) {
-			width := (len(item.label) + 4) * CELL_WIDTH * scale
-			if x > margin && x + width > canvas.width - margin {
-				x = margin
-				y += line
-			}
-			if y + line > content_top && y < l.bottom {
-				fill_rect(canvas, x, y + scale, CELL_WIDTH * scale, GLYPH_HEIGHT * scale - scale, item.color)
-				draw_text(canvas, item.label, x + 2 * CELL_WIDTH * scale, y, scale, COLOR_DIM)
-			}
-			x += width
-		}
-		y += line + scale * 2
+		draw_graph_legend(l, &y, content_top)
 
 		if a.breakdown != "" {
 			text_line(l, &y, "STREAM BREAKDOWN (* TECH)", COLOR_DIM, content_top)
@@ -805,4 +845,175 @@ draw_song_page :: proc(l: Layout) {
 	// BACK, over anything scrolled under it.
 	fill_rect(canvas, 0, back_top, canvas.width, content_top - back_top, COLOR_BACKGROUND)
 	draw_small_button(l, 0, back_top, canvas.width / 3, "< BACK", true, Close_Song_Page{})
+}
+
+// The compare page (compare.odin): BACK and CLEAR, then each tagged song with its chart tabs and density
+// graph, both graphs on one time and speed scale, then their numbers side by side: the bigger of each pair
+// bright, and in the files' timing numbers, the ones that differ bright.
+@(private = "file")
+draw_compare_page :: proc(l: Layout) {
+	canvas, scale := l.canvas, l.scale
+	c := &state.compare
+	line := CELL_HEIGHT * scale + 2 * scale
+	buttons_top := l.top
+	content_top := buttons_top + l.row
+	y := content_top - c.scroll
+
+	text_at :: proc(l: Layout, y: int, column: int, text: string, color: u32, top: int) {
+		line := CELL_HEIGHT * l.scale + 2 * l.scale
+		if y + line > top && y < l.bottom do draw_text(l.canvas, text, (MARGIN_CELLS + column) * CELL_WIDTH * l.scale, y, l.scale, color)
+	}
+	chosen :: proc(t: ^Compare_Tag) -> ^Analysed_Chart {
+		if t.loading || len(t.charts) == 0 do return nil
+		return &t.charts[clamp(t.tab, 0, len(t.charts) - 1)]
+	}
+
+	// One scale for both graphs: the fastest moment and the longest chart of the two.
+	scale_nps, span := 0.0, 0.0
+	for i in 0 ..< c.count {
+		ch := chosen(&c.tags[i])
+		if ch == nil do continue
+		scale_nps = max(scale_nps, ch.analysis.peak_nps, ch.analysis.peak_burst)
+		seconds := 0.0
+		for m in ch.analysis.measures do seconds += max(m.seconds, 0)
+		span = max(span, seconds)
+	}
+
+	SIDE_NAMES := [2]string{"A", "B"}
+	graph_height := canvas.height / 8
+	for i in 0 ..< c.count {
+		t := &c.tags[i]
+		for part in wrap_name(strings.to_upper(fmt.tprintf("%s  %s", SIDE_NAMES[i], t.title), context.temp_allocator), l.columns) {
+			text_at(l, y, 0, part, COLOR_TEXT, content_top)
+			y += line
+		}
+		for part in wrap_name(strings.to_upper(fmt.tprintf("   %s", t.source), context.temp_allocator), l.columns) {
+			text_at(l, y, 0, part, COLOR_DIM, content_top)
+			y += line
+		}
+		switch {
+		case t.loading:
+			text_at(l, y, 0, "READING THE CHART ...", COLOR_DIM, content_top)
+			y += line
+		case t.problem != "":
+			for part in wrap_name(t.problem, l.columns) {
+				text_at(l, y, 0, part, COLOR_BAD, content_top)
+				y += line
+			}
+		case:
+			TABS_PER_ROW :: 5
+			tab_width := canvas.width / TABS_PER_ROW
+			for ch, k in t.charts {
+				if k > 0 && k % TABS_PER_ROW == 0 do y += l.row
+				left := (k % TABS_PER_ROW) * tab_width
+				if y + l.row > content_top && y < l.bottom {
+					lit := k == clamp(t.tab, 0, len(t.charts) - 1)
+					fill_rect(canvas, left + scale, y, tab_width - 2 * scale, l.row - scale, COLOR_ACTIVE if lit else COLOR_HEADER)
+					draw_text(canvas, ch.label, left + (tab_width - len(ch.label) * CELL_WIDTH * scale) / 2, y + (l.row - scale - GLYPH_HEIGHT * scale) / 2, scale, COLOR_TEXT if lit else COLOR_DIM)
+					append(&state.hits, Hit{top = max(y, content_top), bottom = min(y + l.row, l.bottom), left = left, right = left + tab_width, target = Pick_Compare_Chart{side = i, index = k}})
+				}
+			}
+			y += l.row + scale * 2
+			if y + graph_height > content_top && y < l.bottom do draw_density_graph(l, y, graph_height, chosen(t).analysis, scale_nps, span)
+			y += graph_height + scale * 3
+		}
+	}
+	draw_graph_legend(l, &y, content_top)
+
+	// The table: a label, then A's and B's values.
+	value_width := max((l.columns - 12) / 2, 6)
+	a_column, b_column := min(12, l.columns - 2 * value_width), 0
+	b_column = a_column + value_width
+	Pick :: enum { Bigger, Differs }
+	table_row :: proc(l: Layout, y: ^int, columns: [2]int, top: int, label: string, values: [2]string, numbers: [2]f64, pick: Pick) {
+		colors := [2]u32{COLOR_TEXT, COLOR_TEXT}
+		if values[0] == "-" || values[1] == "-" {
+			colors = {COLOR_DIM, COLOR_DIM}
+		} else if pick == .Bigger {
+			if numbers[0] > numbers[1] do colors[1] = COLOR_DIM
+			if numbers[1] > numbers[0] do colors[0] = COLOR_DIM
+		} else if values[0] == values[1] {
+			colors = {COLOR_DIM, COLOR_DIM}
+		}
+		text_at(l, y^, 0, label, COLOR_DIM, top)
+		for v, i in values do text_at(l, y^, columns[i], v, colors[i], top)
+		y^ += CELL_HEIGHT * l.scale + 2 * l.scale
+	}
+	columns := [2]int{a_column, b_column}
+	charts: [2]^Analysed_Chart
+	for i in 0 ..< c.count do charts[i] = chosen(&c.tags[i])
+	syncs: [2]^File_Sync
+	for i in 0 ..< c.count do if !c.tags[i].loading && c.tags[i].problem == "" do syncs[i] = &c.tags[i].sync
+
+	y += scale * 2
+	header: [2]string
+	for i in 0 ..< 2 do header[i] = fmt.tprintf("%s %s", SIDE_NAMES[i], charts[i].label) if charts[i] != nil else SIDE_NAMES[i]
+	for h, i in header do text_at(l, y, columns[i], h, COLOR_TEXT, content_top)
+	y += line
+
+	Number :: struct {
+		label: string,
+		get:   proc(a: chart.Chart_Analysis) -> f64,
+		tech:  bool, // only known when the parity found a path
+		tenth: bool, // shown with one decimal
+	}
+	NUMBERS := [?]Number{
+		{"STEPS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.steps) }, false, false},
+		{"PEAK NPS", proc(a: chart.Chart_Analysis) -> f64 { return a.peak_nps }, false, true},
+		{"BURST NPS", proc(a: chart.Chart_Analysis) -> f64 { return a.peak_burst }, false, true},
+		{"STREAM M", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.stream_measures) }, false, false},
+		{"TECH STREAM", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_stream_measures) }, true, false},
+		{"CROSSOVERS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Crossover]) }, true, false},
+		{"FOOTSWITCH", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Footswitch]) }, true, false},
+		{"SIDESWITCH", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Sideswitch]) }, true, false},
+		{"BRACKETS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Bracket]) }, true, false},
+		{"DOUBLESTEPS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Doublestep]) }, true, false},
+		{"JACKS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Jack]) }, true, false},
+		{"HOLDSWITCH", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Holdswitch]) }, true, false},
+		{"JUMPS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.jumps) }, false, false},
+		{"HANDS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.hands) }, false, false},
+		{"HOLDS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.holds) }, false, false},
+		{"ROLLS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.rolls) }, false, false},
+		{"MINES", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.mines) }, false, false},
+	}
+	for n in NUMBERS {
+		values := [2]string{"-", "-"}
+		numbers: [2]f64
+		for i in 0 ..< 2 {
+			ch := charts[i]
+			if ch == nil || (n.tech && !ch.analysis.tech_known) do continue
+			numbers[i] = n.get(ch.analysis)
+			values[i] = fmt.tprintf("%.1f", numbers[i]) if n.tenth else fmt.tprintf("%d", int(numbers[i]))
+		}
+		table_row(l, &y, columns, content_top, n.label, values, numbers, .Bigger)
+	}
+
+	// The files' own timing: the same song synced the same way shows the same numbers.
+	y += scale * 2
+	text_at(l, y, 0, "FILE SYNC (BRIGHT: DIFFERS)", COLOR_DIM, content_top)
+	y += line
+	Sync_Row :: struct {
+		label: string,
+		show:  proc(s: File_Sync) -> string,
+	}
+	SYNC_ROWS := [?]Sync_Row{
+		{"OFFSET", proc(s: File_Sync) -> string { return format_offset(s.offset) }},
+		{"BPM", proc(s: File_Sync) -> string { return fmt.tprintf("%.0f", s.bpm_low) if s.bpm_low == s.bpm_high else fmt.tprintf("%.0f-%.0f", s.bpm_low, s.bpm_high) }},
+		{"BPM CHANGES", proc(s: File_Sync) -> string { return fmt.tprintf("%d", s.bpm_changes) }},
+		{"STOPS", proc(s: File_Sync) -> string { return fmt.tprintf("%d", s.stops) if s.stops == 0 else fmt.tprintf("%d %.2fS", s.stops, s.stop_seconds) }},
+		{"WARPS", proc(s: File_Sync) -> string { return fmt.tprintf("%d", s.warps) }},
+	}
+	for r in SYNC_ROWS {
+		values := [2]string{"-", "-"}
+		for i in 0 ..< 2 do if syncs[i] != nil do values[i] = r.show(syncs[i]^)
+		table_row(l, &y, columns, content_top, r.label, values, {}, .Differs)
+	}
+
+	content_height := y + c.scroll - content_top
+	c.scroll = clamp(c.scroll, 0, max(0, content_height - (l.bottom - content_top)))
+
+	// BACK keeps the tags; CLEAR drops both. Drawn over anything scrolled under them.
+	fill_rect(canvas, 0, buttons_top, canvas.width, content_top - buttons_top, COLOR_BACKGROUND)
+	draw_small_button(l, 0, buttons_top, canvas.width / 3, "< BACK", true, Close_Compare{})
+	draw_small_button(l, canvas.width - canvas.width / 3, buttons_top, canvas.width / 3, "CLEAR", true, Clear_Compare{})
 }

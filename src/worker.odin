@@ -94,11 +94,14 @@ Analyse_Song :: struct {
 	index:     int,
 	tree:      string, // heap; "" for a pack song
 	folder_id: string, // heap
+	compare:   bool,   // for a tag on the compare page (compare.odin), not the song page
 }
 
 Song_Analysed :: struct {
 	stamp:   int,
+	compare: bool,
 	charts:  []Analysed_Chart, // heap (analysed_charts_destroy)
+	sync:    File_Sync,
 	problem: string,           // heap; "" when read
 }
 
@@ -359,8 +362,9 @@ worker_main :: proc() {
 			}
 			defer delete(text)
 			charts: []Analysed_Chart
-			if problem == "" do charts, problem = analyse_song(text)
-			tell(Song_Analysed{stamp = j.stamp, charts = charts, problem = strings.clone(problem) if problem != "" else ""})
+			sync: File_Sync
+			if problem == "" do charts, sync, problem = analyse_song(text)
+			tell(Song_Analysed{stamp = j.stamp, compare = j.compare, charts = charts, sync = sync, problem = strings.clone(problem) if problem != "" else ""})
 		case Song_Info:
 			if j.pack_id != pack.id || j.index < 0 || j.index >= len(pack.songs) do break // another pack is open by now
 			info := song_info(&anchors, &pack, j.index)

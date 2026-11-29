@@ -29,11 +29,49 @@ Song_Page :: struct {
 	problem: string, // heap
 }
 
-// The song's singles and doubles charts (edits left out, as the rows leave them out), analysed, hardest first.
-analyse_song :: proc(text: string) -> (charts: []Analysed_Chart, problem: string) {
+// A song file's own timing numbers, for comparing two files of one song (compare.odin): what each file
+// says, not what the music does.
+File_Sync :: struct {
+	offset:            f64,
+	bpm_low, bpm_high: f64, // the positive BPMs (a negative one is a warp)
+	bpm_changes:       int, // BPM segments after the first
+	stops:             int,
+	stop_seconds:      f64, // all the stops together
+	warps:             int, // negative stops and BPMs: the file skips ahead
+}
+
+file_sync :: proc(timing: chart.Timing) -> (s: File_Sync) {
+	s.offset = timing.offset
+	s.bpm_changes = max(len(timing.bpms) - 1, 0)
+	first := true
+	for change in timing.bpms {
+		if change.value <= 0 {
+			if change.value < 0 do s.warps += 1
+			continue
+		}
+		s.bpm_low = change.value if first else min(s.bpm_low, change.value)
+		s.bpm_high = change.value if first else max(s.bpm_high, change.value)
+		first = false
+	}
+	for stop in timing.stops {
+		switch {
+		case stop.value > 0:
+			s.stops += 1
+			s.stop_seconds += stop.value
+		case stop.value < 0:
+			s.warps += 1
+		}
+	}
+	return
+}
+
+// The song's singles and doubles charts (edits left out, as the rows leave them out), analysed, hardest
+// first, and the file's timing numbers.
+analyse_song :: proc(text: string) -> (charts: []Analysed_Chart, sync: File_Sync, problem: string) {
 	timing, ok := chart.read_timing(text)
-	if !ok do return nil, "COULD NOT READ THE CHART'S TIMING"
+	if !ok do return nil, {}, "COULD NOT READ THE CHART'S TIMING"
 	defer chart.timing_destroy(&timing)
+	sync = file_sync(timing)
 	letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 	list := make([dynamic]Analysed_Chart)
 	for c in chart.chart_list(text, context.temp_allocator) {
@@ -48,14 +86,14 @@ analyse_song :: proc(text: string) -> (charts: []Analysed_Chart, problem: string
 	}
 	if len(list) == 0 {
 		delete(list)
-		return nil, "NO SINGLES OR DOUBLES CHART IN THIS SONG"
+		return nil, sync, "NO SINGLES OR DOUBLES CHART IN THIS SONG"
 	}
 	rank :: proc(c: Analysed_Chart) -> int {
 		order := "NSMHE"
 		return strings.index_byte(order, c.label[0]) + (0 if c.doubles else 10) // singles before doubles
 	}
 	slice.sort_by(list[:], proc(a, b: Analysed_Chart) -> bool { return rank(a) > rank(b) })
-	return list[:], ""
+	return list[:], sync, ""
 }
 
 analysed_charts_destroy :: proc(charts: []Analysed_Chart) {
