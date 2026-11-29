@@ -148,12 +148,13 @@ search_packs :: proc(anchors: ^tls.Trust_Anchors, catalog: ^Catalog, kind: Searc
 	}
 
 	if kind == .Pack_Name {
-		// Every word of the query, anywhere in the name, any letter case.
+		// Every word of the query, anywhere in the name, any letter case; "sm5" also finds the packs made
+		// for StepMania 5.
 		words := strings.fields(strings.to_lower(query, context.temp_allocator), context.temp_allocator)
 		for pack in catalog.packs {
 			name := strings.to_lower(pack.name, context.temp_allocator)
 			all := true
-			for word in words do if !strings.contains(name, word) { all = false; break }
+			for word in words do if !strings.contains(name, word) && !(word == "sm5" && strings.contains(pack.min_version, "5")) { all = false; break }
 			if all do append(&found, row_of(pack, ""))
 			if len(found) == MAX_RESULTS do break
 		}

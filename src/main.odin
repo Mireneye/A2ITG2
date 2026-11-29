@@ -49,6 +49,7 @@ Everything is also logged to logcat under "A2ITG2".
 */
 package a2itg2
 
+import "chart"
 import "core:fmt"
 import "core:log"
 import "core:math"
@@ -126,7 +127,11 @@ Tap_Target :: union {
 	Reset_Stick,
 	Delete_Stick,
 	Star_Tap,
+	Edit_Song_Filter,
+	Clear_Song_Filter,
 }
+Edit_Song_Filter  :: struct {} // the SONGS page's search row
+Clear_Song_Filter :: struct {}
 Star_Tap          :: struct { index: int } // a pack row's star
 Show_Page         :: struct { page: Page }
 Pick_Search_Kind  :: struct { kind: Search_Kind }
@@ -225,6 +230,9 @@ App_State :: struct {
 	touch_start_y: f32,
 	touch_last_y:  f32,
 	dragging:      bool,
+	fling:         Fling, // a list gliding on after a swipe (fling.odin)
+	song_filter:   string, // the SONGS page's search: only songs with every word of it are listed (heap)
+	typing_for:    Typing_For,
 
 	stick_rows:    []Stick_Row,
 	stick_stamp:   int,  // bumped on every new list; answers about an older one are dropped
@@ -272,7 +280,7 @@ main :: proc() {
 
 	for app.destroyRequested == 0 {
 		// Wait for something, then take everything else already waiting without waiting again.
-		timeout: i32 = -1
+		timeout := fling_wait_ms() // forever, or a frame while a list glides
 		for app.destroyRequested == 0 {
 			source: ^glue.android_poll_source
 			if android.ALooper_pollOnce(timeout, nil, nil, (^rawptr)(&source)) < 0 do break
@@ -290,6 +298,7 @@ main :: proc() {
 			stop_preview() // played to the end
 			request_draw()
 		}
+		if app.window != nil do fling_step(int(android.ANativeWindow_getHeight(app.window)))
 		if state.redraw {
 			state.redraw = false
 			draw(app)
@@ -506,19 +515,29 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			if state.search_kind == .Pack_Name || state.search_kind == .Starred || state.query != "" do search_now()
 		case Star_Tap:
 			toggle_star(state.results[target.index])
+		case Edit_Song_Filter:
+			if state.typing do return
+			if err := open_text_input(app, "Search this pack", state.song_filter); err != "" {
+				say(.Bad, "COULD NOT OPEN THE TEXT BOX:", err)
+				return
+			}
+			state.typing, state.typing_for = true, .Song_Filter
+		case Clear_Song_Filter:
+			set_song_filter("")
 		case Edit_Query:
 			if state.typing do return
 			if err := open_text_input(app, fmt.tprintf("Search by %s", strings.to_lower(SEARCH_KIND_LABEL[state.search_kind], context.temp_allocator)), state.query); err != "" {
 				say(.Bad, "COULD NOT OPEN THE TEXT BOX:", err)
 				return
 			}
-			state.typing = true
+			state.typing, state.typing_for = true, .Pack_Search
 		case Pack_Tap:
 			if state.copying >= 0 {
 				say(.Waiting, "WAIT FOR THE COPY TO FINISH BEFORE OPENING ANOTHER PACK.")
 				return
 			}
 			row := state.results[target.index]
+			set_song_filter("") // a new pack starts with all its songs listed
 			state.pack_id = row.id
 			save_settings()
 			free_song_rows()
@@ -600,6 +619,17 @@ handle_text_events :: proc() {
 	events := take_text_events(context.temp_allocator)
 	if len(events) == 0 do return
 	for event in events {
+		if state.typing_for == .Song_Filter {
+			// The pack's songs narrow as the words are typed.
+			if event.kind == .Closed {
+				delete(event.text)
+				state.typing = false
+			} else {
+				set_song_filter(event.text)
+				delete(event.text)
+			}
+			continue
+		}
 		switch event.kind {
 		case .Changed:
 			delete(state.query)
@@ -710,12 +740,76 @@ find_wanted_song :: proc() {
 			scale := text_scale(app)
 			columns := name_columns(int(android.ANativeWindow_getWidth(app.window)) if app != nil && app.window != nil else 0, scale)
 			state.scroll = 0
-			for above in 0 ..< i do state.scroll += song_row_height(app) + song_row_extra(len(wrap_name(songs_row_name(above), columns)), scale)
+			for above in 0 ..< i do if song_shown(above) do state.scroll += song_row_height(app) + song_row_extra(len(wrap_name(songs_row_name(above), columns)), scale)
 			break
 		}
 	}
 	delete(state.wanted_song)
 	state.wanted_song = ""
+}
+
+Typing_For :: enum u8 {
+	Pack_Search, // the PACKS page's search
+	Song_Filter, // the SONGS page's search in the open pack
+}
+
+set_song_filter :: proc(text: string) {
+	delete(state.song_filter)
+	state.song_filter = strings.clone(strings.trim_space(text))
+	state.scroll = 0
+	request_draw()
+}
+
+// Whether the SONGS page lists song `index`: every word of the search matches it, in its name or in what
+// its row shows (song_word_matches).
+song_shown :: proc(index: int) -> bool {
+	if state.song_filter == "" do return true
+	song := state.songs[index]
+	name := strings.to_lower(song.name, context.temp_allocator)
+	for word in strings.fields(strings.to_lower(state.song_filter, context.temp_allocator), context.temp_allocator) {
+		if !strings.contains(name, word) && !song_word_matches(song.info, word, song_on_stick(index)) do return false
+	}
+	return true
+}
+
+// A search word against a song's details, the way its row writes them:
+//   e7, h11, n2 ...   a singles chart of that difficulty and meter (the row's letters: N S M H E)
+//   e7d, h11d ...     the same for doubles
+//   7                 any chart with meter 7 (numbers up to MAX_METER_WORD), else a tempo the song reaches
+//   150bpm            a tempo the song reaches
+//   double, doubles   songs with doubles charts; single, singles likewise
+//   stick             songs already on the stick
+// Details come in as the pack's charts are read, so a song can join the list a moment later.
+MAX_METER_WORD :: 30
+
+song_word_matches :: proc(info: Song_Info_Text, word: string, on_stick: bool) -> bool {
+	switch word {
+	case "stick":            return on_stick
+	case "double", "doubles": for m in info.summary.doubles do if m > 0 do return true
+	case "single", "singles": for m in info.summary.meters do if m > 0 do return true
+	}
+	if info.state != .Read do return false
+	s := info.summary
+	if number, ok := strconv.parse_int(strings.trim_suffix(word, "bpm")); ok {
+		if !strings.has_suffix(word, "bpm") && number <= MAX_METER_WORD {
+			for m in s.meters do if m == number do return true
+			for m in s.doubles do if m == number do return true
+			return false
+		}
+		return !s.bpm_unknown && s.bpm_high > 0 && f64(number) >= math.floor(s.bpm_low) && f64(number) <= math.ceil(s.bpm_high)
+	}
+	// A difficulty letter, a meter, and D for doubles.
+	if len(word) < 2 do return false
+	letters := [chart.Difficulty]u8{.Beginner = 'n', .Easy = 's', .Medium = 'm', .Hard = 'h', .Challenge = 'e'}
+	doubles := strings.has_suffix(word, "d")
+	digits := word[1:len(word) - 1] if doubles else word[1:]
+	meter, ok := strconv.parse_int(digits)
+	if !ok do return false
+	for letter, difficulty in letters {
+		if word[0] != letter do continue
+		return (s.doubles if doubles else s.meters)[difficulty] == meter
+	}
+	return false
 }
 
 free_song_rows :: proc() {
@@ -924,17 +1018,20 @@ on_input_event :: proc(app: ^glue.android_app, event: ^android.AInputEvent) -> i
 	case .DOWN:
 		state.touch_x = android.AMotionEvent_getX(event, 0)
 		state.touch_start_y, state.touch_last_y, state.dragging = y, y, false
+		fling_touch_down(y, event_ns(event))
 	case .MOVE:
+		fling_sample(y, event_ns(event))
 		if abs(y - state.touch_start_y) > drag_threshold do state.dragging = true
 		if state.dragging {
-			scrolls := [Page]^int{.Packs = &state.results_scroll, .Songs = &state.scroll, .Sync = &state.sync_scroll}
-			list_scroll := scrolls[state.page]
-			list_scroll^ -= int(y - state.touch_last_y)
+			page_scroll(state.page)^ -= int(y - state.touch_last_y)
 			state.touch_last_y = y
 			request_draw()
 		}
 	case .UP:
-		if !state.dragging do on_tap(app, int(state.touch_x), int(y))
+		switch {
+		case state.dragging:          fling_release(y, event_ns(event), int(android.ANativeWindow_getHeight(app.window)))
+		case !state.fling.interrupted: on_tap(app, int(state.touch_x), int(y)) // a touch that stopped a glide is no tap
+		}
 	}
 	return 1
 }

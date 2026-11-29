@@ -20,6 +20,7 @@
 | `src/metronome/` | Clicks on a chart's beats mixed into a playing song (the music dips under each click); tested on PC |
 | `src/confirm.odin` | Asking before something that can't be undone (deleting, replacing): Android's own dialog |
 | `src/insets.odin` | How much of the window the phone's status and navigation bars cover |
+| `src/fling.odin` | Lists that glide on after a swipe and slow to a stop |
 | `src/tls/` | TLS 1.3/1.2 client, copied from Weaving Mirage (see `docs/VENDORED.md`) |
 | `src/inflate/` | Deflate decoder, copied from Folding Mirage (see `docs/VENDORED.md`) |
 | `app/AndroidManifest.xml` | The app's package name, its activity (`OdinActivity`), library name (`a2itg2`), internet permission |

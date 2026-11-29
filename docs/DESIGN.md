@@ -55,6 +55,16 @@ each other: the chart's `#MUSIC`, `#BANNER`, `#BACKGROUND`, `#CDTITLE` and `#LYR
 So copying a song means: read its `.sm`, copy it and the files it names that sit in the song folder,
 leave out videos. ITG2 reads `.sm` only, so a song with only an `.ssc` gets an `.sm` made from it.
 
+**Lists glide.** A swipe that lets go while moving keeps the finger's speed (over its last 100 ms) and slows
+to a stop, exponentially, covering speed x 0.35 s: a flick goes far, a slow drag stops under the finger. A
+touch stops a glide (and opens nothing); a flick the same way adds to the speed left. All three lists do it
+(`src/fling.odin`); the main loop wakes every frame only while one glides.
+
+**Search in a pack.** The row above the song list narrows it as you type: a song stays when every typed word
+is in its name or matches its details as the row writes them: `e7` (a singles Expert 7), `e7d` (doubles),
+`7` (any chart rated 7; numbers above 30 are tempos), `150bpm`, `doubles`, `singles`, `stick` (already on
+it). X clears it, and opening another pack starts unfiltered. On PACKS, `sm5` finds the StepMania 5 packs.
+
 **Starred packs.** Each pack row has a star at its right; tapping it stars or unstars the pack. The star
 square beside the search buttons lists the starred packs by name, straight from the phone (no search, no
 waiting on the site's pack list): each is kept with its name, size and song count in the private folder's

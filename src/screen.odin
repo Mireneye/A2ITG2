@@ -182,17 +182,24 @@ draw_songs_page :: proc(l: Layout) {
 	limit_top := folder_top + row
 	patch_top := limit_top + row
 	pack_top := patch_top + row
-	list_top := pack_top + l.list_row + scale
+	filter_top := pack_top + l.list_row
+	list_top := filter_top + row + scale
 
 	// The song list first, so the rows above cover any part scrolled under them.
 	fold_height := SYNC_FOLD_LINES * CELL_HEIGHT * scale + 3 * scale
 	columns_for_name := name_columns(canvas.width, scale)
 	list_height := 0
-	for _, i in state.songs do list_height += l.list_row + song_row_extra(len(wrap_name(songs_row_name(i), columns_for_name)), scale)
+	shown := 0
+	for _, i in state.songs {
+		if !song_shown(i) do continue
+		shown += 1
+		list_height += l.list_row + song_row_extra(len(wrap_name(songs_row_name(i), columns_for_name)), scale)
+	}
 	if state.fold_open >= 0 && state.fold_open < len(state.songs) do list_height += fold_height
 	state.scroll = clamp(state.scroll, 0, max(list_height - (l.bottom - list_top), 0))
 	row_top := list_top - state.scroll
 	for song, i in state.songs {
+		if !song_shown(i) do continue
 		top := row_top
 		name_lines := wrap_name(songs_row_name(i), columns_for_name)
 		base := l.list_row + song_row_extra(len(name_lines), scale) // the row without its foldout
@@ -248,8 +255,9 @@ draw_songs_page :: proc(l: Layout) {
 		if i == state.fold_open do draw_sync_fold(l, top + base, song.sync)
 		append(&state.hits, Hit{top = max(top, list_top), bottom = row_bottom, target = Song_Tap{index = i}})
 	}
-	if len(state.songs) == 0 {
+	if shown == 0 {
 		message := "FIND A PACK ON PACKS." if state.pack_id == 0 else "READING THE PACK ..."
+		if len(state.songs) > 0 do message = "NO SONG HERE MATCHES."
 		draw_text(canvas, message, MARGIN_CELLS * CELL_WIDTH * scale, list_top + 3 * scale, scale, COLOR_DIM)
 	}
 	fill_rect(canvas, 0, l.top, canvas.width, list_top - l.top, COLOR_BACKGROUND)
@@ -273,6 +281,17 @@ draw_songs_page :: proc(l: Layout) {
 	fill_rect(canvas, 0, patch_top, canvas.width, row - scale, COLOR_HEADER)
 	draw_line(l, patch_top, row - scale, "LENGTH PATCH", COLOR_TEXT)
 	draw_small_button(l, canvas.width - switch_width, patch_top, switch_width, "ON" if state.length_patch == 1 else "OFF", state.length_patch == 1, Toggle_Length_Patch{})
+
+	// Search in the pack: tap to type; X clears it.
+	fill_rect(canvas, 0, filter_top, canvas.width, row - scale, COLOR_KEY)
+	if state.song_filter == "" {
+		draw_line(l, filter_top, row - scale, "> SEARCH THIS PACK", COLOR_DIM)
+	} else {
+		clear_width := canvas.width / SWITCH_BUTTON_PARTS
+		draw_small_button(l, canvas.width - clear_width, filter_top, clear_width, "X", true, Clear_Song_Filter{})
+		draw_line(l, filter_top, row - scale, fit(fmt.tprintf("> %s  %d OF %d", strings.to_upper(state.song_filter, context.temp_allocator), shown, len(state.songs)), l.columns - (clear_width / (CELL_WIDTH * scale))), COLOR_TEXT)
+	}
+	append(&state.hits, Hit{top = filter_top, bottom = filter_top + row, target = Edit_Song_Filter{}})
 
 	// The open pack: its name in full, and what tapping does.
 	fill_rect(canvas, 0, pack_top, canvas.width, l.list_row - scale, COLOR_HEADER)
