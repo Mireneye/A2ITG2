@@ -67,7 +67,7 @@ dump_for_reference :: proc(t: ^testing.T) {
 // know of them). RE_Generate is tagged BR+XO+FS by its makers: those three should lead its tech.
 @(test)
 analysis_of_known_charts :: proc(t: ^testing.T) {
-	for path in ([?]string{"parity/re_generate.ssc", "parity/paradial.ssc", "parity/x_den.ssc", "parity/for_a_lifetime.sm"}) {
+	for path in ([?]string{"parity/re_generate.ssc", "parity/paradial.ssc", "parity/x_den.ssc", "parity/for_a_lifetime.sm", "parity/determinator.sm"}) {
 		bytes, err := os.read_entire_file(strings.concatenate({PARITY_FIXTURES, path}, context.temp_allocator), context.allocator)
 		if err != nil do continue
 		defer delete(bytes)
