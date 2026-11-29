@@ -535,10 +535,10 @@ songs_row_name :: proc(index: int) -> string {
 	return name
 }
 
-// A song row's details from its chart, "E13 H11 M8 S4 N1  E14D H12D  2:05  148": the singles charts, hardest
-// first, then the doubles charts (each ending in D, so it reads apart from the grade), then the length and
-// the tempo. Made to fit `columns`: first the
-// novice charts go, then the wide gaps, then the tempo, then the doubles but the hardest, then the doubles.
+// A song row's details from its chart, "E13 H11 M8 S4 N1  E14D H12D  715ST  2:05  148": the singles
+// charts, hardest first, then the doubles charts (each ending in D, so it reads apart from the grade), the
+// hardest chart's steps, the length and the tempo. Made to fit `columns`: first the steps go, then the
+// novice charts, then the wide gaps, then the tempo, then the doubles but the hardest, then the doubles.
 // Letters after the cabinet's names, Novice (the file's Beginner), Easy, Medium, Hard, Expert (the file's
 // Challenge), except Easy: S (for simple), so it doesn't clash with Expert's E. D (doubles) clashes with none.
 @(private = "file")
@@ -553,12 +553,13 @@ info_text :: proc(info: Song_Info_Text, columns: int) -> string {
 	case:                         bpm = fmt.tprintf("%.0f-%.0f", s.bpm_low, s.bpm_high)
 	}
 	length := minutes(s.seconds) if s.seconds > 0 else ""
+	steps := fmt.tprintf("%dST", s.steps) if s.steps > 0 else ""
 	Doubles_Shown :: enum {
 		All,
 		Hardest,
 		None,
 	}
-	attempt :: proc(s: chart.Summary, beginner: bool, doubles: Doubles_Shown, gap, length, bpm: string) -> string {
+	attempt :: proc(s: chart.Summary, beginner: bool, doubles: Doubles_Shown, gap, steps, length, bpm: string) -> string {
 		letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 		b := strings.builder_make(context.temp_allocator)
 		// Hardest first, so the top chart is always at the start of its group.
@@ -579,16 +580,17 @@ info_text :: proc(info: Song_Info_Text, columns: int) -> string {
 			if strings.builder_len(b) > 0 do strings.write_string(&b, gap)
 			write_group(&b, s.doubles, letters, beginner, doubles == .Hardest, "D")
 		}
-		for part in ([2]string{length, bpm}) do if part != "" do fmt.sbprintf(&b, "%s%s", gap, part)
+		for part in ([3]string{steps, length, bpm}) do if part != "" do fmt.sbprintf(&b, "%s%s", gap, part)
 		return strings.to_string(b)
 	}
 	tries := [?]string{
-		attempt(s, true, .All, "  ", length, bpm),
-		attempt(s, false, .All, "  ", length, bpm),
-		attempt(s, false, .All, " ", length, bpm),
-		attempt(s, false, .All, " ", length, ""),
-		attempt(s, false, .Hardest, " ", length, ""),
-		attempt(s, false, .None, " ", length, ""),
+		attempt(s, true, .All, "  ", steps, length, bpm),
+		attempt(s, true, .All, "  ", "", length, bpm),
+		attempt(s, false, .All, "  ", "", length, bpm),
+		attempt(s, false, .All, " ", "", length, bpm),
+		attempt(s, false, .All, " ", "", length, ""),
+		attempt(s, false, .Hardest, " ", "", length, ""),
+		attempt(s, false, .None, " ", "", length, ""),
 	}
 	for text in tries do if len(text) <= columns do return text
 	return tries[len(tries) - 1]

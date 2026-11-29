@@ -230,3 +230,16 @@ old_difficulty_names :: proc(t: ^testing.T) {
 	_, edit_known := difficulty_from_name("edit")
 	testing.expect(t, !edit_known)
 }
+
+// Steps as ITG counts them (a jump is one), for the hardest chart only: Turii's Expert 13 has 715.
+@(test)
+steps_of_the_hardest_chart :: proc(t: ^testing.T) {
+	text, err := os.read_entire_file(SYNC_FIXTURES + "turii.sm", context.allocator)
+	if err != nil do return
+	defer delete(text)
+	timing, ok := read_timing(string(text))
+	if !testing.expect(t, ok) do return
+	defer timing_destroy(&timing)
+	testing.expect_value(t, summary(string(text), timing).steps, 715)
+	testing.expect_value(t, count_steps("1000\n0110\n0M00\n0300\n,\n0000[12]\n2000{x1}\n"), 3)
+}

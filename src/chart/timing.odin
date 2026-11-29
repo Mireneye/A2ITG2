@@ -247,10 +247,12 @@ Summary :: struct {
 	bpm_high:    f64,
 	bpm_unknown: bool, // #DISPLAYBPM:*; (it hides the tempo on purpose)
 	seconds:     f64,  // when the last note comes
+	steps:       int,  // the hardest chart's steps (singles if it has any, else doubles), counted as ITG does
 }
 
 // dance-single and dance-double, the cabinet's modes; edits aren't listed, as the song wheel shows them apart.
 summary :: proc(sm: string, t: Timing) -> (s: Summary) {
+	singles_steps, doubles_steps: [Difficulty]int
 	rest := sm
 	for {
 		at := index_of_tag(rest, "NOTES")
@@ -264,8 +266,13 @@ summary :: proc(sm: string, t: Timing) -> (s: Summary) {
 			name := strings.to_lower(strings.trim_space(strip_comment_lines(fields[2])), context.temp_allocator)
 			meter, _ := strconv.parse_int(strings.trim_space(strip_comment_lines(fields[3])))
 			if difficulty, known := difficulty_from_name(name); known {
-				if steps_type == "dance-single" do s.meters[difficulty] = meter
-				else do s.doubles[difficulty] = meter
+				if steps_type == "dance-single" {
+					s.meters[difficulty] = meter
+					singles_steps[difficulty] = count_steps(fields[5])
+				} else {
+					s.doubles[difficulty] = meter
+					doubles_steps[difficulty] = count_steps(fields[5])
+				}
 			}
 		}
 		if end < 0 do break
@@ -291,7 +298,40 @@ summary :: proc(sm: string, t: Timing) -> (s: Summary) {
 	}
 	notes := note_seconds(sm, t, context.temp_allocator)
 	if len(notes) > 0 do s.seconds = notes[len(notes) - 1]
+	// The hardest chart's steps: singles first, as the row lists them first.
+	for meter, difficulty in s.meters do if meter > 0 do s.steps = singles_steps[difficulty]
+	if s.steps == 0 do for meter, difficulty in s.doubles do if meter > 0 do s.steps = doubles_steps[difficulty]
 	return
+}
+
+// Steps as ITG's song select counts them: each row with a tap or a hold or roll start counts once (a jump
+// is one step); mines, hold ends, lifts and fakes don't count. Keysounds ("[3]") and attacks ("{...}") are
+// skipped so their digits aren't read as notes.
+count_steps :: proc(notes: string) -> int {
+	steps := 0
+	rest := notes
+	for line in strings.split_lines_iterator(&rest) {
+		row := line
+		if comment := strings.index(row, "//"); comment >= 0 do row = row[:comment]
+		for piece in strings.split(row, ",", context.temp_allocator) {
+			if row_has_step(piece) do steps += 1
+		}
+	}
+	return steps
+}
+
+@(private = "file")
+row_has_step :: proc(row: string) -> bool {
+	skip: u8 = 0 // the closing bracket being looked for, while inside a keysound or attack
+	for c in transmute([]u8)row {
+		switch {
+		case skip != 0:                       if c == skip do skip = 0
+		case c == '[':                        skip = ']'
+		case c == '{':                        skip = '}'
+		case c == '1' || c == '2' || c == '4': return true
+		}
+	}
+	return false
 }
 
 @(private = "file")

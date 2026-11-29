@@ -62,7 +62,7 @@ touch stops a glide (and opens nothing); a flick the same way adds to the speed 
 
 **Search in a pack.** The row above the song list narrows it as you type: a song stays when every typed word
 is in its name or matches its details as the row writes them: `e7` (a singles Expert 7), `e7d` (doubles),
-`7` (any chart rated 7; numbers above 30 are tempos), `150bpm`, `doubles`, `singles`, `stick` (already on
+`7` (any chart rated 7; numbers above 30 are tempos); rows also show the hardest chart's steps as ITG counts them, `715ST`, `150bpm`, `doubles`, `singles`, `stick` (already on
 it). X clears it, and opening another pack starts unfiltered, except a pack found by a song title search on
 PACKS: that search carries over (and is dropped again if no song folder matches it). Artist and chart
 author searches don't carry over, since SONGS doesn't search those. On PACKS, `sm5` finds the StepMania 5 packs.
