@@ -490,8 +490,9 @@ songs_row_name :: proc(index: int) -> string {
 	return name
 }
 
-// A song row's details from its chart, "E13 H11 M8 S4 N1  D E14 H12  2:05  148": the singles charts, hardest
-// first, then "D" and the doubles charts, then the length and the tempo. Made to fit `columns`: first the
+// A song row's details from its chart, "E13 H11 M8 S4 N1  E14D H12D  2:05  148": the singles charts, hardest
+// first, then the doubles charts (each ending in D, so it reads apart from the grade), then the length and
+// the tempo. Made to fit `columns`: first the
 // novice charts go, then the wide gaps, then the tempo, then the doubles but the hardest, then the doubles.
 // Letters after the cabinet's names, Novice (the file's Beginner), Easy, Medium, Hard, Expert (the file's
 // Challenge), except Easy: S (for simple), so it doesn't clash with Expert's E. D (doubles) clashes with none.
@@ -516,21 +517,22 @@ info_text :: proc(info: Song_Info_Text, columns: int) -> string {
 		letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 		b := strings.builder_make(context.temp_allocator)
 		// Hardest first, so the top chart is always at the start of its group.
-		write_group :: proc(b: ^strings.Builder, meters: [chart.Difficulty]int, letters: [chart.Difficulty]u8, beginner, hardest_only: bool) {
+		write_group :: proc(b: ^strings.Builder, meters: [chart.Difficulty]int, letters: [chart.Difficulty]u8, beginner, hardest_only: bool, suffix: string) {
+			first := true
 			#reverse for meter, difficulty in meters {
 				if meter <= 0 || (difficulty == .Beginner && !beginner) do continue
-				if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
-				fmt.sbprintf(b, "%c%d", letters[difficulty], meter)
+				if !first do strings.write_byte(b, ' ')
+				fmt.sbprintf(b, "%c%d%s", letters[difficulty], meter, suffix)
+				first = false
 				if hardest_only do break
 			}
 		}
-		write_group(&b, s.meters, letters, beginner, false)
+		write_group(&b, s.meters, letters, beginner, false, "")
 		has_doubles := false
 		for meter, difficulty in s.doubles do if meter > 0 && (difficulty != .Beginner || beginner) do has_doubles = true
 		if doubles != .None && has_doubles {
 			if strings.builder_len(b) > 0 do strings.write_string(&b, gap)
-			strings.write_byte(&b, 'D')
-			write_group(&b, s.doubles, letters, beginner, doubles == .Hardest)
+			write_group(&b, s.doubles, letters, beginner, doubles == .Hardest, "D")
 		}
 		for part in ([2]string{length, bpm}) do if part != "" do fmt.sbprintf(&b, "%s%s", gap, part)
 		return strings.to_string(b)
