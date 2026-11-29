@@ -238,6 +238,17 @@ stick_reset :: proc(tree, sm_id: string) -> (original: f64, problem: string) {
 }
 
 // A stick song's chart and audio, to play.
+// A song folder's .sm, read whole (heap), for the song page.
+stick_chart_text :: proc(tree, folder_id: string) -> (text: []u8, problem: string) {
+	children, list_problem := list_children(Folder_Ref{tree = tree, document_id = folder_id})
+	if list_problem != "" do return nil, list_problem
+	defer children_destroy(children)
+	for child in children {
+		if !child.is_folder && strings.has_suffix(strings.to_lower(child.name, context.temp_allocator), ".sm") do return read_document(tree, child.id)
+	}
+	return nil, "NO .SM CHART IN THIS FOLDER"
+}
+
 stick_preview :: proc(tree, folder_id: string) -> (preview: Preview, problem: string) {
 	children, list_problem := list_children(Folder_Ref{tree = tree, document_id = folder_id})
 	if list_problem != "" do return {}, list_problem

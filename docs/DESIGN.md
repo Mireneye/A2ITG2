@@ -55,6 +55,20 @@ each other: the chart's `#MUSIC`, `#BANNER`, `#BACKGROUND`, `#CDTITLE` and `#LYR
 So copying a song means: read its `.sm`, copy it and the files it names that sit in the song folder,
 leave out videos. ITG2 reads `.sm` only, so a song with only an `.ssc` gets an `.sm` made from it.
 
+**The song page.** A song row's I button opens a page over SONGS or SYNC (BACK, the back gesture or a tab
+closes it) with a tab per chart, hardest first. For the chosen chart: steps, peak notes per second, how much
+is stream and how much of that is tech, the tech counts in the community's short names (XO crossovers, FS
+footswitches, SS side switches, BR brackets, DS double steps, JA jacks, HS hold switches), a graph with a
+bar per measure (height: steps per second; split into tech, jumps and holds, and plain steps), the stream
+breakdown as players write it ("16 (4) 8", * marking a run where at least 25% of the steps are tech), and
+the counts of jumps, hands, holds, rolls and mines.
+
+Tech needs to know which foot hits which arrow, which a chart doesn't say. `src/chart/parity.odin` ports
+SMEditor's answer (MIT; GPL ports elsewhere were not used): every placement of heels and toes on every row
+is tried, each move costs (moving far fast, double stepping, facing backwards, spinning, ...), and the
+cheapest path through the chart is the one a player would take. A row two feet can't cover in that model
+(a few hard doubles charts) leaves the chart without tech, as in SMEditor.
+
 **Lists glide.** A swipe that lets go while moving keeps the finger's speed (over its last 100 ms) and slows
 to a stop, exponentially, covering speed x 0.35 s: a flick goes far, a slow drag stops under the finger. A
 touch stops a glide (and opens nothing); a flick the same way adds to the speed left. All three lists do it

@@ -87,6 +87,21 @@ Preview_Song :: struct {
 }
 
 // A stick song's chart and audio, for playing on the SYNC page (read from the stick, kept nowhere).
+// A song's charts analysed for the song page: from the open pack (index), or from the stick (tree set).
+Analyse_Song :: struct {
+	stamp:     int,
+	pack_id:   int,
+	index:     int,
+	tree:      string, // heap; "" for a pack song
+	folder_id: string, // heap
+}
+
+Song_Analysed :: struct {
+	stamp:   int,
+	charts:  []Analysed_Chart, // heap (analysed_charts_destroy)
+	problem: string,           // heap; "" when read
+}
+
 Preview_Stick :: struct {
 	index:     int,
 	stamp:     int,
@@ -114,6 +129,7 @@ Song_Info :: struct {
 
 Job :: union {
 	Song_Info,
+	Analyse_Song,
 	Name_Stick,
 	Delete_Stick_Song,
 	Preview_Song,
@@ -219,6 +235,7 @@ Song_Info_Ready :: struct {
 
 Message :: union {
 	Song_Info_Ready,
+	Song_Analysed,
 	Stick_Names,
 	Stick_Deleted,
 	Preview_Ready,
@@ -326,6 +343,24 @@ worker_main :: proc() {
 			if problem != "" do say_from_worker(.Bad, "COULD NOT READ THIS SONG'S CHART", problem)
 			tell(Stick_Opened{index = j.index, stamp = j.stamp, chart = chart})
 		case Set_Stick_Offset: do_set_stick_offset(j)
+		case Analyse_Song:
+			defer delete(j.tree)
+			defer delete(j.folder_id)
+			text: string
+			problem: string
+			if j.tree != "" {
+				bytes, read_problem := stick_chart_text(j.tree, j.folder_id)
+				text, problem = string(bytes), read_problem
+			} else if j.pack_id != pack.id || j.index < 0 || j.index >= len(pack.songs) {
+				problem = "ANOTHER PACK IS OPEN NOW"
+			} else {
+				found, read_problem := read_song_chart(&anchors, &pack, pack.songs[j.index], keep = true)
+				text, problem = found.text, read_problem.what
+			}
+			defer delete(text)
+			charts: []Analysed_Chart
+			if problem == "" do charts, problem = analyse_song(text)
+			tell(Song_Analysed{stamp = j.stamp, charts = charts, problem = strings.clone(problem) if problem != "" else ""})
 		case Song_Info:
 			if j.pack_id != pack.id || j.index < 0 || j.index >= len(pack.songs) do break // another pack is open by now
 			info := song_info(&anchors, &pack, j.index)

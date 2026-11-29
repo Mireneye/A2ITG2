@@ -129,7 +129,13 @@ Tap_Target :: union {
 	Star_Tap,
 	Edit_Song_Filter,
 	Clear_Song_Filter,
+	Info_Tap,
+	Close_Song_Page,
+	Pick_Chart,
 }
+Info_Tap          :: struct { index: int, page: Page } // a row's i button: the song page
+Close_Song_Page   :: struct {}
+Pick_Chart        :: struct { index: int } // a tab on the song page
 Edit_Song_Filter  :: struct {} // the SONGS page's search row
 Clear_Song_Filter :: struct {}
 Star_Tap          :: struct { index: int } // a pack row's star
@@ -231,6 +237,7 @@ App_State :: struct {
 	touch_last_y:  f32,
 	dragging:      bool,
 	fling:         Fling, // a list gliding on after a swipe (fling.odin)
+	song_page:     Song_Page, // one song's charts analysed, over SONGS or SYNC (song_page.odin)
 	song_filter:   string, // the SONGS page's search: only songs with every word of it are listed (heap)
 	typing_for:    Typing_For,
 
@@ -410,6 +417,8 @@ handle_worker_messages :: proc() {
 			}
 			free_pack_rows(state.results)
 			state.results, state.results_scroll = m.rows, 0
+		case Song_Analysed:
+			song_page_answer(m)
 		case Song_Info_Ready:
 			if m.pack_id == state.pack_id && m.index < len(state.songs) do state.songs[m.index].info = m.info
 		case Stick_Names:
@@ -478,6 +487,7 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 		if hit.right > 0 && (x < hit.left || x >= hit.right) do continue
 		switch target in hit.target {
 		case Show_Page:
+			close_song_page()
 			state.page = target.page
 			if state.page == .Sync do list_stick() // the stick may have changed (copies, the PC)
 		case Reload_Stick:
@@ -524,6 +534,17 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			if state.search_kind == .Pack_Name || state.search_kind == .Starred || state.query != "" do search_now()
 		case Star_Tap:
 			toggle_star(state.results[target.index])
+		case Info_Tap:
+			if target.page == .Songs && target.index < len(state.songs) {
+				open_song_page(state.songs[target.index].name, Analyse_Song{pack_id = state.pack_id, index = target.index})
+			} else if target.page == .Sync && target.index < len(state.stick_rows) {
+				song := state.stick_rows[target.index].song
+				open_song_page(song.name, Analyse_Song{index = target.index, tree = strings.clone(state.folder), folder_id = strings.clone(song.folder_id)})
+			}
+		case Close_Song_Page:
+			close_song_page()
+		case Pick_Chart:
+			state.song_page.tab = target.index
 		case Edit_Song_Filter:
 			if state.typing do return
 			if err := open_text_input(app, "Search this pack", state.song_filter); err != "" {
@@ -1019,9 +1040,15 @@ on_app_cmd :: proc(app: ^glue.android_app, cmd: i32) {
 }
 
 on_input_event :: proc(app: ^glue.android_app, event: ^android.AInputEvent) -> i32 {
-	if android.AInputEvent_getType(event) != .MOTION || app.window == nil {
-		return 0 // Back and other keys keep their usual behaviour.
+	if android.AInputEvent_getType(event) == .KEY {
+		// Back closes the song page; otherwise Back and other keys keep their usual behaviour.
+		if android.AKeyEvent_getKeyCode(event) == .BACK && state.song_page.open {
+			if android.AKeyEvent_getAction(event) == .UP do close_song_page()
+			return 1
+		}
+		return 0
 	}
+	if android.AInputEvent_getType(event) != .MOTION || app.window == nil do return 0
 	y := android.AMotionEvent_getY(event, 0)
 	drag_threshold := f32(row_height(app)) / 3 // a finger moving this far is dragging, not tapping
 

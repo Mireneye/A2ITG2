@@ -43,6 +43,7 @@ Fling :: struct {
 }
 
 page_scroll :: proc(page: Page) -> ^int {
+	if state.song_page.open do return &state.song_page.scroll // the song page scrolls over the page below
 	scrolls := [Page]^int{.Packs = &state.results_scroll, .Songs = &state.scroll, .Sync = &state.sync_scroll}
 	return scrolls[page]
 }

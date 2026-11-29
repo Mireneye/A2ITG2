@@ -30,6 +30,9 @@ COLOR_DIM        :: 0xff_c0_a0_8a // #8aa0c0
 COLOR_WAITING    :: 0xff_b0_6a_2a // #2a6ab0
 COLOR_GOOD       :: 0xff_6a_b8_3c // #3cb86a
 COLOR_BAD        :: 0xff_3c_44_d0 // #d0443c
+COLOR_TECH       :: 0xff_30_7a_e0 // #e07a30, the song page: steps that are tech
+COLOR_PLAIN      :: 0xff_90_a8_2a // #2aa890, plain steps
+COLOR_JUMPS      :: 0xff_e0_7a_8a // #8a7ae0, jumps and holds
 
 @(rodata)
 SEARCH_BUTTON_LABEL := [Search_Kind]string{
@@ -103,10 +106,14 @@ draw :: proc(app: ^glue.android_app) {
 	l.top = tabs_top + l.row
 
 	// The page first: the shared rows above are drawn after, over anything scrolled under them.
-	switch state.page {
-	case .Packs: draw_packs_page(l)
-	case .Songs: draw_songs_page(l)
-	case .Sync:  draw_sync_page(l)
+	if state.song_page.open {
+		draw_song_page(l)
+	} else {
+		switch state.page {
+		case .Packs: draw_packs_page(l)
+		case .Songs: draw_songs_page(l)
+		case .Sync:  draw_sync_page(l)
+		}
 	}
 	fill_rect(l.canvas, 0, l.bottom, l.canvas.width, l.canvas.height - l.bottom, COLOR_BACKGROUND) // under the navigation bar
 
@@ -135,7 +142,7 @@ draw_packs_page :: proc(l: Layout) {
 		fill_rect(canvas, 0, top, canvas.width, l.list_row, u32(COLOR_ROW_ALT) if i % 2 == 1 else u32(COLOR_BACKGROUND))
 		name := strings.to_upper(result.name, context.temp_allocator)
 		draw_star_button(l, top, list_top, i, is_starred(result.id))
-		columns := name_columns(canvas.width, scale)
+		columns := name_columns(canvas.width, scale, buttons = 1)
 		if result.matched != "" {
 			// PACK NAME
 			// -- SONG TITLE
@@ -233,7 +240,8 @@ draw_songs_page :: proc(l: Layout) {
 			}
 		}
 
-		button_left := draw_play_button(l, top, list_top, i, .Songs)
+		draw_play_button(l, top, list_top, i, .Songs)
+		button_left := draw_info_button(l, top, list_top, i, .Songs)
 
 		mark := sync_mark(song.sync) if i != state.copying else ""
 		mark_width := (len(mark) + 2) * CELL_WIDTH * scale if mark != "" else 0
@@ -338,6 +346,7 @@ draw_sync_page :: proc(l: Layout) {
 		}
 		if i == state.preview_song && state.preview_page == .Sync && state.preview == .Fetching do details = "READING THE SONG ..."
 		draw_play_button(l, top, list_top, i, .Sync)
+		draw_info_button(l, top, list_top, i, .Sync)
 		draw_wrapped_row(l, top, name_lines, details, COLOR_TEXT, COLOR_DIM, columns_for_name)
 		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + base, l.bottom), target = Stick_Song_Tap{index = i}})
 		if open && song.opened do draw_sync_panel(l, top + base + scale, list_top, &song)
@@ -379,6 +388,19 @@ draw_play_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (l
 	symbol_scale := scale * 2 if len(symbol) == 1 else scale
 	draw_text(l.canvas, symbol, left + (width - len(symbol) * CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT)
 	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = l.canvas.width, target = Preview_Tap{index = index, page = page}})
+	return left
+}
+
+// A song row's i button, left of its play button: opens the song page. Returns its left edge.
+@(private = "file")
+draw_info_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (left: int) {
+	scale := l.scale
+	width := l.list_row
+	left = l.canvas.width - 2 * width
+	fill_rect(l.canvas, left + 2 * scale, top + 2 * scale, width - 4 * scale, l.list_row - 4 * scale, COLOR_KEY)
+	symbol_scale := scale * 2
+	draw_text(l.canvas, "I", left + (width - CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT)
+	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Info_Tap{index = index, page = page}})
 	return left
 }
 
@@ -487,11 +509,12 @@ draw_two_lines :: proc(l: Layout, top: int, first, second: string, first_color, 
 	draw_text(l.canvas, fit(second, second_columns if second_columns >= 0 else l.columns), margin, y + CELL_HEIGHT * l.scale, l.scale, second_color)
 }
 
-// Text columns left for a song's name: the row's width less its play button.
-name_columns :: proc(canvas_width, scale: int) -> int {
+// Text columns left for a name: the row's width less its square buttons (play and i on song rows, the
+// star on pack rows).
+name_columns :: proc(canvas_width, scale: int, buttons := 2) -> int {
 	columns := canvas_width / (CELL_WIDTH * scale) - 2 * MARGIN_CELLS
-	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // the play button is a square as tall as a two-line row
-	return columns + MARGIN_CELLS - list_row / (CELL_WIDTH * scale) - 1
+	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // each button is a square as tall as a two-line row
+	return columns + MARGIN_CELLS - buttons * list_row / (CELL_WIDTH * scale) - 1
 }
 
 // A long name split over lines of at most `columns`, at spaces where it can; a word longer than a line is cut.
@@ -661,4 +684,111 @@ folder_label :: proc(address: string) -> string {
 	volume, _, path := strings.partition(decoded, ":")
 	if path == "" do return fmt.tprintf("%s (TOP)", volume)
 	return strings.to_upper(path, context.temp_allocator)
+}
+
+// The song page (song_page.odin): BACK, the name, a tab per chart, then the chosen chart's numbers, its
+// density graph (one bar per measure, as tall as its steps per second, split into tech, jumps and holds,
+// and plain steps), the stream breakdown and the counts. Scrolls when it's taller than the screen.
+@(private = "file")
+draw_song_page :: proc(l: Layout) {
+	canvas, scale := l.canvas, l.scale
+	p := &state.song_page
+	margin := MARGIN_CELLS * CELL_WIDTH * scale
+	line := CELL_HEIGHT * scale + 2 * scale
+	back_top := l.top
+	content_top := back_top + l.row
+	y := content_top - p.scroll
+
+	text_line :: proc(l: Layout, y: ^int, text: string, color: u32, top: int) {
+		line := CELL_HEIGHT * l.scale + 2 * l.scale
+		if y^ + line > top && y^ < l.bottom do draw_text(l.canvas, text, MARGIN_CELLS * CELL_WIDTH * l.scale, y^, l.scale, color)
+		y^ += line
+	}
+	wrapped :: proc(l: Layout, y: ^int, text: string, color: u32, top: int) {
+		for part in wrap_name(text, l.columns) do text_line(l, y, part, color, top)
+	}
+
+	for part in wrap_name(strings.to_upper(p.title, context.temp_allocator), l.columns) do text_line(l, &y, part, COLOR_TEXT, content_top)
+	y += scale * 2
+	switch {
+	case p.loading:
+		text_line(l, &y, "READING THE CHART ...", COLOR_DIM, content_top)
+	case p.problem != "":
+		wrapped(l, &y, p.problem, COLOR_BAD, content_top)
+	case len(p.charts) > 0:
+		// A tab per chart, up to TABS_PER_ROW on a row.
+		TABS_PER_ROW :: 5
+		tab_width := canvas.width / TABS_PER_ROW
+		for c, i in p.charts {
+			if i > 0 && i % TABS_PER_ROW == 0 do y += l.row
+			left := (i % TABS_PER_ROW) * tab_width
+			if y + l.row > content_top && y < l.bottom {
+				lit := i == p.tab
+				fill_rect(canvas, left + scale, y, tab_width - 2 * scale, l.row - scale, COLOR_ACTIVE if lit else COLOR_HEADER)
+				draw_text(canvas, c.label, left + (tab_width - len(c.label) * CELL_WIDTH * scale) / 2, y + (l.row - scale - GLYPH_HEIGHT * scale) / 2, scale, COLOR_TEXT if lit else COLOR_DIM)
+				append(&state.hits, Hit{top = max(y, content_top), bottom = min(y + l.row, l.bottom), left = left, right = left + tab_width, target = Pick_Chart{index = i}})
+			}
+		}
+		y += l.row + scale * 2
+		a := p.charts[clamp(p.tab, 0, len(p.charts) - 1)].analysis
+
+		wrapped(l, &y, fmt.tprintf("%dST  PEAK %.1f NPS", a.steps, a.peak_nps), COLOR_TEXT, content_top)
+		stream := fmt.tprintf("STREAM %d M", a.stream_measures) if a.stream_measures > 0 else "NO STREAM"
+		if a.tech_stream_measures > 0 do stream = fmt.tprintf("%s, %d TECH", stream, a.tech_stream_measures)
+		wrapped(l, &y, stream, COLOR_TEXT, content_top)
+		if a.tech_known {
+			t := a.tech_counts
+			wrapped(l, &y, fmt.tprintf("XO %d  FS %d  SS %d  BR %d  DS %d  JA %d%s", t[.Crossover], t[.Footswitch], t[.Sideswitch], t[.Bracket], t[.Doublestep], t[.Jack], fmt.tprintf("  HS %d", t[.Holdswitch]) if t[.Holdswitch] > 0 else ""), COLOR_TEXT, content_top)
+		}
+		y += scale * 3
+
+		// The density graph.
+		graph_height := canvas.height / 6
+		graph_left, graph_width := margin, canvas.width - 2 * margin
+		if y + graph_height > content_top && y < l.bottom && len(a.measures) > 0 && a.peak_nps > 0 {
+			fill_rect(canvas, graph_left, y, graph_width, graph_height, COLOR_ROW_ALT)
+			for m, i in a.measures {
+				if m.steps == 0 || m.seconds <= 0 do continue
+				x0 := graph_left + i * graph_width / len(a.measures)
+				x1 := graph_left + (i + 1) * graph_width / len(a.measures)
+				w := max(x1 - x0 - (1 if x1 - x0 > 2 else 0), 1)
+				height := int(f64(graph_height) * (f64(m.steps) / m.seconds) / a.peak_nps)
+				tech_h := height * m.tech / m.steps
+				jump_h := height * min(m.jumps, m.steps - m.tech) / m.steps
+				bottom := y + graph_height
+				fill_rect(canvas, x0, bottom - height, w, height - tech_h - jump_h, COLOR_PLAIN)
+				fill_rect(canvas, x0, bottom - height + (height - tech_h - jump_h), w, jump_h, COLOR_JUMPS)
+				fill_rect(canvas, x0, bottom - tech_h, w, tech_h, COLOR_TECH)
+			}
+		}
+		y += graph_height + scale
+		// The legend, in the graph's colours.
+		if y + line > content_top && y < l.bottom {
+			x := margin
+			for item in ([3]struct {
+					color: u32,
+					label: string,
+				}{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP/HOLD"}, {COLOR_PLAIN, "STEPS"}}) {
+				fill_rect(canvas, x, y + scale, CELL_WIDTH * scale, GLYPH_HEIGHT * scale - scale, item.color)
+				draw_text(canvas, item.label, x + 2 * CELL_WIDTH * scale, y, scale, COLOR_DIM)
+				x += (len(item.label) + 4) * CELL_WIDTH * scale
+			}
+		}
+		y += line + scale * 2
+
+		if a.breakdown != "" {
+			text_line(l, &y, "STREAM BREAKDOWN (* TECH)", COLOR_DIM, content_top)
+			wrapped(l, &y, a.breakdown, COLOR_TEXT, content_top)
+		}
+		y += scale * 2
+		wrapped(l, &y, fmt.tprintf("JUMPS %d  HANDS %d  HOLDS %d  ROLLS %d  MINES %d", a.jumps, a.hands, a.holds, a.rolls, a.mines), COLOR_DIM, content_top)
+	}
+
+	// Scrolling stops at the end of the page.
+	content_height := y + p.scroll - content_top
+	p.scroll = clamp(p.scroll, 0, max(0, content_height - (l.bottom - content_top)))
+
+	// BACK, over anything scrolled under it.
+	fill_rect(canvas, 0, back_top, canvas.width, content_top - back_top, COLOR_BACKGROUND)
+	draw_small_button(l, 0, back_top, canvas.width / 3, "< BACK", true, Close_Song_Page{})
 }

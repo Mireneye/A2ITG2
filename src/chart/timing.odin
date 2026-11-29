@@ -162,7 +162,7 @@ is_note_row :: proc(row: string) -> bool {
 	return true
 }
 
-@(private = "file")
+@(private = "package")
 strip_comment :: proc(line: string) -> string {
 	at := strings.index(line, "//")
 	return line if at < 0 else line[:at]
@@ -210,7 +210,7 @@ has_tag :: proc(sm, tag: string) -> bool {
 // Where "#TAG:" starts (any letter case), or -1. Compared byte by byte in the chart itself: charts are
 // often not valid UTF-8 (Latin-1 "²" is one byte), so searching a case-converted copy would put
 // positions off wherever the conversion changed a character's length.
-@(private = "file")
+@(private = "package")
 index_of_tag :: proc(sm, tag: string) -> int {
 	ascii_upper :: proc(c: u8) -> u8 { return c - 32 if c >= 'a' && c <= 'z' else c }
 	outer: for i := 0; i + len(tag) + 1 < len(sm); i += 1 {
@@ -334,7 +334,7 @@ row_has_step :: proc(row: string) -> bool {
 	return false
 }
 
-@(private = "file")
+@(private = "package")
 strip_comment_lines :: proc(text: string) -> string {
 	out := strings.builder_make(context.temp_allocator)
 	rest := text

@@ -7,7 +7,8 @@ here are what those licenses ask to travel with the app. Nothing in the app is u
 | Part | Used for | License |
 |---|---|---|
 | libogg, libvorbis (Xiph.Org) | Ogg Vorbis encoding and decoding | BSD 3-clause (notice below) |
-| StepMania | its MP3 and Ogg reading rules, ported to Odin (src/audio/mp3_decode.odin, ogg_decode.odin) | MIT-style (notice below) |
+| StepMania | its MP3 and Ogg reading rules and its .ssc to .sm saving, ported to Odin (src/audio/mp3_decode.odin, ogg_decode.odin, src/chart/ssc.odin) | MIT-style (notice below) |
+| SMEditor (tillvit) | its foot placement ("parity") and tech counting, ported to Odin (src/chart/parity.odin) | MIT (notice below) |
 | dr_mp3 (David Reid; its decoder is minimp3's, by lieff) | MP3 decoding | public domain or MIT-0: no notice required |
 | Odin's core and vendor libraries | everywhere | zlib-style (notice below; not required in binaries) |
 
@@ -97,6 +98,32 @@ OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
 OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
+
+## SMEditor
+
+https://github.com/tillvit/smeditor
+
+MIT License
+
+Copyright (c) 2022 tillvit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Odin
 
