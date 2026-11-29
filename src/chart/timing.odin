@@ -238,17 +238,18 @@ Difficulty :: enum u8 {
 	Challenge,
 }
 
-// What a song list shows about a chart file: each single difficulty's meter (0: none), the tempo, and
-// how long the steps last.
+// What a song list shows about a chart file: each difficulty's meter for singles and for doubles (0: none),
+// the tempo, and how long the steps last.
 Summary :: struct {
-	meters:      [Difficulty]int,
+	meters:      [Difficulty]int, // dance-single
+	doubles:     [Difficulty]int, // dance-double
 	bpm_low:     f64,
 	bpm_high:    f64,
 	bpm_unknown: bool, // #DISPLAYBPM:*; (it hides the tempo on purpose)
 	seconds:     f64,  // when the last note comes
 }
 
-// dance-single only (the cabinet's mode); edits aren't listed, as the song wheel shows them apart.
+// dance-single and dance-double, the cabinet's modes; edits aren't listed, as the song wheel shows them apart.
 summary :: proc(sm: string, t: Timing) -> (s: Summary) {
 	rest := sm
 	for {
@@ -258,10 +259,14 @@ summary :: proc(sm: string, t: Timing) -> (s: Summary) {
 		end := strings.index_byte(rest, ';')
 		block := rest if end < 0 else rest[:end]
 		fields := strings.split_n(block, ":", 6, context.temp_allocator)
-		if len(fields) == 6 && strings.trim_space(strip_comment_lines(fields[0])) == "dance-single" {
+		steps_type := strings.trim_space(strip_comment_lines(fields[0])) if len(fields) == 6 else ""
+		if steps_type == "dance-single" || steps_type == "dance-double" {
 			name := strings.to_lower(strings.trim_space(strip_comment_lines(fields[2])), context.temp_allocator)
 			meter, _ := strconv.parse_int(strings.trim_space(strip_comment_lines(fields[3])))
-			if difficulty, known := difficulty_from_name(name); known do s.meters[difficulty] = meter
+			if difficulty, known := difficulty_from_name(name); known {
+				if steps_type == "dance-single" do s.meters[difficulty] = meter
+				else do s.doubles[difficulty] = meter
+			}
 		}
 		if end < 0 do break
 		rest = rest[end:]

@@ -490,14 +490,14 @@ songs_row_name :: proc(index: int) -> string {
 	return name
 }
 
-// A song row's details from its chart, "N1 S4 M8 H11 E13  2:05  148", made to fit `columns`: first the
-// novice chart goes, then the wide gaps, then the tempo. The harder difficulties always stay.
+// A song row's details from its chart, "E13 H11 M8 S4 N1  D E14 H12  2:05  148": the singles charts, hardest
+// first, then "D" and the doubles charts, then the length and the tempo. Made to fit `columns`: first the
+// novice charts go, then the wide gaps, then the tempo, then the doubles but the hardest, then the doubles.
 // Letters after the cabinet's names, Novice (the file's Beginner), Easy, Medium, Hard, Expert (the file's
-// Challenge), except Easy: S (for simple), so it doesn't clash with Expert's E.
+// Challenge), except Easy: S (for simple), so it doesn't clash with Expert's E. D (doubles) clashes with none.
 @(private = "file")
 info_text :: proc(info: Song_Info_Text, columns: int) -> string {
 	if info.state == .No_Sm do return "NO .SM OR .SSC: ITG2 CAN'T USE IT"
-	letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 	s := info.summary
 	bpm := ""
 	switch {
@@ -507,21 +507,41 @@ info_text :: proc(info: Song_Info_Text, columns: int) -> string {
 	case:                         bpm = fmt.tprintf("%.0f-%.0f", s.bpm_low, s.bpm_high)
 	}
 	length := minutes(s.seconds) if s.seconds > 0 else ""
-	attempt :: proc(s: chart.Summary, letters: [chart.Difficulty]u8, beginner: bool, gap, length, bpm: string) -> string {
+	Doubles_Shown :: enum {
+		All,
+		Hardest,
+		None,
+	}
+	attempt :: proc(s: chart.Summary, beginner: bool, doubles: Doubles_Shown, gap, length, bpm: string) -> string {
+		letters := [chart.Difficulty]u8{.Beginner = 'N', .Easy = 'S', .Medium = 'M', .Hard = 'H', .Challenge = 'E'}
 		b := strings.builder_make(context.temp_allocator)
-		for meter, difficulty in s.meters {
-			if meter <= 0 || (difficulty == .Beginner && !beginner) do continue
-			if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
-			fmt.sbprintf(&b, "%c%d", letters[difficulty], meter)
+		// Hardest first, so the top chart is always at the start of its group.
+		write_group :: proc(b: ^strings.Builder, meters: [chart.Difficulty]int, letters: [chart.Difficulty]u8, beginner, hardest_only: bool) {
+			#reverse for meter, difficulty in meters {
+				if meter <= 0 || (difficulty == .Beginner && !beginner) do continue
+				if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
+				fmt.sbprintf(b, "%c%d", letters[difficulty], meter)
+				if hardest_only do break
+			}
+		}
+		write_group(&b, s.meters, letters, beginner, false)
+		has_doubles := false
+		for meter, difficulty in s.doubles do if meter > 0 && (difficulty != .Beginner || beginner) do has_doubles = true
+		if doubles != .None && has_doubles {
+			if strings.builder_len(b) > 0 do strings.write_string(&b, gap)
+			strings.write_byte(&b, 'D')
+			write_group(&b, s.doubles, letters, beginner, doubles == .Hardest)
 		}
 		for part in ([2]string{length, bpm}) do if part != "" do fmt.sbprintf(&b, "%s%s", gap, part)
 		return strings.to_string(b)
 	}
 	tries := [?]string{
-		attempt(s, letters, true, "  ", length, bpm),
-		attempt(s, letters, false, "  ", length, bpm),
-		attempt(s, letters, false, " ", length, bpm),
-		attempt(s, letters, false, " ", length, ""),
+		attempt(s, true, .All, "  ", length, bpm),
+		attempt(s, false, .All, "  ", length, bpm),
+		attempt(s, false, .All, " ", length, bpm),
+		attempt(s, false, .All, " ", length, ""),
+		attempt(s, false, .Hardest, " ", length, ""),
+		attempt(s, false, .None, " ", length, ""),
 	}
 	for text in tries do if len(text) <= columns do return text
 	return tries[len(tries) - 1]

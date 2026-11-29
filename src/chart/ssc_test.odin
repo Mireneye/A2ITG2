@@ -113,3 +113,19 @@ msd_reading_follows_stepmania :: proc(t: ^testing.T) {
 	testing.expect_value(t, beat_to_row(0.0104166666), 0)  // 0.5 row: to the even row
 	testing.expect_value(t, beat_to_row(0.03125), 2)       // 1.5 rows: to the even row
 }
+
+// Doubles charts reach the song rows too: Tricky Disco is doubles only, Expert (Challenge) 10.
+@(test)
+doubles_in_the_summary :: proc(t: ^testing.T) {
+	ssc, err := os.read_entire_file(SSC_FIXTURES + "tricky_disco.ssc", context.allocator)
+	if err != nil do return
+	defer delete(ssc)
+	result, _ := ssc_to_sm(string(ssc))
+	defer delete(result.sm)
+	timing, ok := read_timing(result.sm)
+	if !testing.expect(t, ok) do return
+	defer timing_destroy(&timing)
+	s := summary(result.sm, timing)
+	testing.expect_value(t, s.doubles[.Challenge], 10)
+	testing.expect_value(t, s.meters[.Challenge], 0)
+}
