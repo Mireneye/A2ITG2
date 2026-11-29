@@ -633,7 +633,12 @@ find_wanted_song :: proc() {
 		name := strings.to_lower(row.name, context.temp_allocator)
 		if name == wanted || strings.contains(name, wanted) || strings.contains(wanted, name) {
 			state.highlight = i
-			state.scroll = i * song_row_height(glue.app())
+			// Rows grow with long names, so add up the ones above it.
+			app := glue.app()
+			scale := text_scale(app)
+			columns := name_columns(int(android.ANativeWindow_getWidth(app.window)) if app != nil && app.window != nil else 0, scale)
+			state.scroll = 0
+			for above in 0 ..< i do state.scroll += song_row_height(app) + song_row_extra(len(wrap_name(songs_row_name(above), columns)), scale)
 			break
 		}
 	}

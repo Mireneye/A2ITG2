@@ -172,13 +172,17 @@ draw_songs_page :: proc(l: Layout) {
 
 	// The song list first, so the rows above cover any part scrolled under them.
 	fold_height := SYNC_FOLD_LINES * CELL_HEIGHT * scale + 3 * scale
-	list_height := len(state.songs) * l.list_row
+	columns_for_name := name_columns(canvas.width, scale)
+	list_height := 0
+	for _, i in state.songs do list_height += l.list_row + song_row_extra(len(wrap_name(songs_row_name(i), columns_for_name)), scale)
 	if state.fold_open >= 0 && state.fold_open < len(state.songs) do list_height += fold_height
 	state.scroll = clamp(state.scroll, 0, max(list_height - (l.bottom - list_top), 0))
 	row_top := list_top - state.scroll
 	for song, i in state.songs {
 		top := row_top
-		height := l.list_row + (fold_height if i == state.fold_open else 0)
+		name_lines := wrap_name(songs_row_name(i), columns_for_name)
+		base := l.list_row + song_row_extra(len(name_lines), scale) // the row without its foldout
+		height := base + (fold_height if i == state.fold_open else 0)
 		row_top += height
 		if top + height <= list_top || top >= l.bottom do continue
 		background := u32(COLOR_ROW_ALT) if i % 2 == 1 else u32(COLOR_BACKGROUND)
@@ -198,7 +202,7 @@ draw_songs_page :: proc(l: Layout) {
 				if status.pass > 1 do details = fmt.tprintf("SMALLER %d%% (TRY %d)", status.percent, status.pass)
 			}
 			if status.step == .Measuring do details = "CHECKING THE SYNC ..."
-			fill_rect(canvas, 0, top, int(f32(canvas.width) * fraction), l.list_row, COLOR_ACTIVE)
+			fill_rect(canvas, 0, top, int(f32(canvas.width) * fraction), base, COLOR_ACTIVE)
 		}
 		if i == state.preview_song && state.preview_page == .Songs {
 			#partial switch state.preview {
@@ -209,29 +213,25 @@ draw_songs_page :: proc(l: Layout) {
 		}
 
 		button_left := draw_play_button(l, top, list_top, i, .Songs)
-		button_columns := (canvas.width - button_left) / (CELL_WIDTH * scale)
 
 		mark := sync_mark(song.sync) if i != state.copying else ""
 		mark_width := (len(mark) + 2) * CELL_WIDTH * scale if mark != "" else 0
-		name_columns := l.columns + MARGIN_CELLS - button_columns - 1
-		details_columns := name_columns - (len(mark) + 2 if mark != "" else 0)
+		details_columns := columns_for_name - (len(mark) + 2 if mark != "" else 0)
 		if (song.info.state == .Read || song.info.state == .No_Sm) && !(i == state.copying || (i == state.preview_song && state.preview_page == .Songs && state.preview != .Idle)) {
 			details = info_text(song.info, details_columns)
 		}
-		name := strings.to_upper(song.name, context.temp_allocator)
-		if on_stick do name = fmt.tprintf("%c %s", rune(GLYPH_STICK), name) // already on the stick
-		draw_two_lines(l, top, name, details, COLOR_GOOD if on_stick else COLOR_TEXT, COLOR_DIM, details_columns, name_columns)
-		row_bottom := min(top + l.list_row, l.bottom)
+		draw_wrapped_row(l, top, name_lines, details, COLOR_GOOD if on_stick else COLOR_TEXT, COLOR_DIM, details_columns)
+		row_bottom := min(top + base, l.bottom)
 		if mark != "" {
 			// The mark at the second line's right end, by the play button; tapping it opens or closes the foldout.
 			mark_left := button_left - mark_width - CELL_WIDTH * scale
-			mark_y := top + 3 * scale + CELL_HEIGHT * scale
+			mark_y := top + 3 * scale + len(name_lines) * CELL_HEIGHT * scale
 			loud := song.sync.state == .Measured && abs(song.sync.shift_ms) > SYNC_STRONG_MS
 			fill_rect(canvas, mark_left, mark_y - scale, mark_width, CELL_HEIGHT * scale, COLOR_BAD if loud else COLOR_KEY)
 			draw_text(canvas, mark, mark_left + CELL_WIDTH * scale, mark_y, scale, COLOR_TEXT if loud || song.sync.state == .Measured else COLOR_DIM)
 			append(&state.hits, Hit{top = max(top, list_top), bottom = row_bottom, left = mark_left - CELL_WIDTH * scale, right = button_left, target = Sync_Fold{index = i}})
 		}
-		if i == state.fold_open do draw_sync_fold(l, top + l.list_row, song.sync)
+		if i == state.fold_open do draw_sync_fold(l, top + base, song.sync)
 		append(&state.hits, Hit{top = max(top, list_top), bottom = row_bottom, target = Song_Tap{index = i}})
 	}
 	if len(state.songs) == 0 {
@@ -280,18 +280,22 @@ draw_sync_page :: proc(l: Layout) {
 	text_height := CELL_HEIGHT * scale
 	panel_height := 3 * text_height + 3 * row + 2 * scale
 
-	list_height := len(state.stick_rows) * l.list_row
+	columns_for_name := name_columns(canvas.width, scale)
+	list_height := 0
+	for row in state.stick_rows do list_height += l.list_row + song_row_extra(len(wrap_name(strings.to_upper(row.song.name, context.temp_allocator), columns_for_name)), scale)
 	if state.sync_open >= 0 do list_height += panel_height
 	state.sync_scroll = clamp(state.sync_scroll, 0, max(list_height - (l.bottom - list_top), 0))
 	row_top := list_top - state.sync_scroll
 	for &song, i in state.stick_rows {
 		top := row_top
 		open := i == state.sync_open
-		height := l.list_row + (panel_height if open else 0)
+		name_lines := wrap_name(strings.to_upper(song.song.name, context.temp_allocator), columns_for_name)
+		base := l.list_row + song_row_extra(len(name_lines), scale)
+		height := base + (panel_height if open else 0)
 		row_top += height
 		if top + height <= list_top || top >= l.bottom do continue
 		fill_rect(canvas, 0, top, canvas.width, height, u32(COLOR_ROW_ALT) if i % 2 == 1 else u32(COLOR_BACKGROUND))
-		if open do fill_rect(canvas, 0, top, canvas.width, l.list_row, COLOR_HIGHLIGHT)
+		if open do fill_rect(canvas, 0, top, canvas.width, base, COLOR_HIGHLIGHT)
 
 		details: string
 		switch {
@@ -300,11 +304,10 @@ draw_sync_page :: proc(l: Layout) {
 		case:                details = fmt.tprintf("%s  %s", format_offset(song.wanted), moved_text(&song))
 		}
 		if i == state.preview_song && state.preview_page == .Sync && state.preview == .Fetching do details = "READING THE SONG ..."
-		button_left := draw_play_button(l, top, list_top, i, .Sync)
-		columns := l.columns + MARGIN_CELLS - (canvas.width - button_left) / (CELL_WIDTH * scale) - 1
-		draw_two_lines(l, top, strings.to_upper(song.song.name, context.temp_allocator), details, COLOR_TEXT, COLOR_DIM, columns, columns)
-		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), target = Stick_Song_Tap{index = i}})
-		if open && song.opened do draw_sync_panel(l, top + l.list_row + scale, list_top, &song)
+		draw_play_button(l, top, list_top, i, .Sync)
+		draw_wrapped_row(l, top, name_lines, details, COLOR_TEXT, COLOR_DIM, columns_for_name)
+		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + base, l.bottom), target = Stick_Song_Tap{index = i}})
+		if open && song.opened do draw_sync_panel(l, top + base + scale, list_top, &song)
 	}
 	if len(state.stick_rows) == 0 {
 		message := "READING THE STICK ..." if state.stick_listing else "NO SONG FOLDERS HERE." if state.folder_ok else "PICK THE STICK ON SONGS."
@@ -437,6 +440,54 @@ draw_two_lines :: proc(l: Layout, top: int, first, second: string, first_color, 
 	y := top + 3 * l.scale
 	draw_text(l.canvas, fit(first, first_columns if first_columns >= 0 else l.columns), margin, y, l.scale, first_color)
 	draw_text(l.canvas, fit(second, second_columns if second_columns >= 0 else l.columns), margin, y + CELL_HEIGHT * l.scale, l.scale, second_color)
+}
+
+// Text columns left for a song's name: the row's width less its play button.
+name_columns :: proc(canvas_width, scale: int) -> int {
+	columns := canvas_width / (CELL_WIDTH * scale) - 2 * MARGIN_CELLS
+	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // the play button is a square as tall as a two-line row
+	return columns + MARGIN_CELLS - list_row / (CELL_WIDTH * scale) - 1
+}
+
+// A long name split over lines of at most `columns`, at spaces where it can; a word longer than a line is cut.
+wrap_name :: proc(text: string, columns: int) -> []string {
+	lines := make([dynamic]string, context.temp_allocator)
+	rest := strings.trim_space(text)
+	if columns < 4 || len(rest) <= columns {
+		append(&lines, rest)
+		return lines[:]
+	}
+	for len(rest) > columns {
+		cut := strings.last_index_byte(rest[:columns + 1], ' ')
+		if cut <= 0 do cut = columns
+		append(&lines, strings.trim_space(rest[:cut]))
+		rest = strings.trim_left_space(rest[cut:])
+	}
+	if rest != "" do append(&lines, rest)
+	return lines[:]
+}
+
+// A song row: its name over as many lines as it needs, then the details line, all in the row's colour.
+song_row_extra :: proc(name_lines, scale: int) -> int {
+	return (max(name_lines, 1) - 1) * CELL_HEIGHT * scale
+}
+
+@(private = "file")
+draw_wrapped_row :: proc(l: Layout, top: int, name: []string, details: string, name_color, details_color: u32, details_columns: int) {
+	margin := MARGIN_CELLS * CELL_WIDTH * l.scale
+	y := top + 3 * l.scale
+	for line in name {
+		draw_text(l.canvas, line, margin, y, l.scale, name_color)
+		y += CELL_HEIGHT * l.scale
+	}
+	draw_text(l.canvas, fit(details, details_columns), margin, y, l.scale, details_color)
+}
+
+// The SONGS page's name for a row: with the stick glyph when the song is already on the stick.
+songs_row_name :: proc(index: int) -> string {
+	name := strings.to_upper(state.songs[index].name, context.temp_allocator)
+	if song_on_stick(index) do name = fmt.tprintf("%c %s", rune(GLYPH_STICK), name)
+	return name
 }
 
 // A song row's details from its chart, "N1 S4 M8 H11 E13  2:05  148", made to fit `columns`: first the
