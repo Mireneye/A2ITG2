@@ -255,17 +255,19 @@ distance_sq :: proc(p, q: Point) -> f64 {
 
 // ParityInternals.generateActions: every way to put feet on the row's notes and holds, a foot part at most
 // once, a toe only with its heel, a heel and toe only on neighbouring arrows. In SMEditor's order.
+// With `stretch` (our addition, only for a row nothing else can play) a heel and toe may also take a pad's
+// down and up, across the centre plate: how doubles players hit such rows.
 @(private = "file")
-row_actions :: proc(stage: Stage, row: Parity_Row, actions: ^[dynamic][MAX_COLUMNS]Foot) {
+row_actions :: proc(stage: Stage, row: Parity_Row, actions: ^[dynamic][MAX_COLUMNS]Foot, stretch := false) {
 	clear(actions)
 	columns: [MAX_COLUMNS]Foot
-	generate :: proc(stage: Stage, row: Parity_Row, columns: [MAX_COLUMNS]Foot, column: int, actions: ^[dynamic][MAX_COLUMNS]Foot) {
+	generate :: proc(stage: Stage, row: Parity_Row, columns: [MAX_COLUMNS]Foot, column: int, actions: ^[dynamic][MAX_COLUMNS]Foot, stretch: bool) {
 		if column >= stage.columns {
 			at := [5]int{-1, -1, -1, -1, -1}
 			for f, i in columns do if f != FOOT_NONE do at[f] = i
 			if (at[LEFT_HEEL] == -1 && at[LEFT_TOE] != -1) || (at[RIGHT_HEEL] == -1 && at[RIGHT_TOE] != -1) do return
-			if at[LEFT_HEEL] != -1 && at[LEFT_TOE] != -1 && distance_sq(stage.points[at[LEFT_HEEL]], stage.points[at[LEFT_TOE]]) > 2 do return
-			if at[RIGHT_HEEL] != -1 && at[RIGHT_TOE] != -1 && distance_sq(stage.points[at[RIGHT_HEEL]], stage.points[at[RIGHT_TOE]]) > 2 do return
+			if at[LEFT_HEEL] != -1 && at[LEFT_TOE] != -1 && !reachable(stage, at[LEFT_HEEL], at[LEFT_TOE], stretch) do return
+			if at[RIGHT_HEEL] != -1 && at[RIGHT_TOE] != -1 && !reachable(stage, at[RIGHT_HEEL], at[RIGHT_TOE], stretch) do return
 			append(actions, columns)
 			return
 		}
@@ -276,13 +278,23 @@ row_actions :: proc(stage: Stage, row: Parity_Row, actions: ^[dynamic][MAX_COLUM
 				if used do continue
 				next := columns
 				next[column] = foot
-				generate(stage, row, next, column + 1, actions)
+				generate(stage, row, next, column + 1, actions, stretch)
 			}
 			return
 		}
-		generate(stage, row, columns, column + 1, actions)
+		generate(stage, row, columns, column + 1, actions, stretch)
 	}
-	generate(stage, row, columns, 0, actions)
+	generate(stage, row, columns, 0, actions, stretch)
+}
+
+// Whether one foot's heel and toe can take these two arrows: neighbours always (SMEditor's rule); a pad's
+// down and up (same x, two panels apart) only when stretching.
+@(private = "file")
+reachable :: proc(stage: Stage, heel, toe: int, stretch: bool) -> bool {
+	STRETCH_REACH_SQ :: 4.0
+	p, q := stage.points[heel], stage.points[toe]
+	d := distance_sq(p, q)
+	return d <= 2 || (stretch && p.x == q.x && d <= STRETCH_REACH_SQ)
 }
 
 // StageLayout.getPlacementData.
@@ -547,6 +559,8 @@ parity_tech :: proc(stage: Stage, rows: []Parity_Row, allocator := context.alloc
 	start := Node{state = start_state(), parent = -1}
 	for r in 0 ..< len(rows) {
 		row_actions(stage, rows[r], &actions)
+		// A row no neighbouring placement can play: try the down-up stretch bracket (our addition).
+		if len(actions) == 0 do row_actions(stage, rows[r], &actions, stretch = true)
 		index := make(map[Parity_State]int)
 		parents := layers[r - 1][:] if r > 0 else []Node{start}
 		parent_second := rows[r - 1].second if r > 0 else -1
@@ -562,9 +576,12 @@ parity_tech :: proc(stage: Stage, rows: []Parity_Row, allocator := context.alloc
 				}
 			}
 		}
-		// A row no placement of two feet can play (more arrows and holds than heels and toes): SMEditor
-		// finds no path then, and gives no tech for the chart.
-		if len(layers[r]) == 0 do return tech
+		// Still nothing (more arrows and holds than heels and toes: hands). SMEditor gives up on the chart
+		// here; we step over the row instead, feet staying where they were, so the rest still gets its tech.
+		// The analysis counts the row under hands.
+		if len(layers[r]) == 0 {
+			for parent, p in parents do append(&layers[r], Node{state = parent.state, cost = parent.cost, parent = p})
+		}
 	}
 	// The end: the first cheapest node of the last row.
 	best := 0

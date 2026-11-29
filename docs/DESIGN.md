@@ -66,8 +66,10 @@ the counts of jumps, hands, holds, rolls and mines.
 Tech needs to know which foot hits which arrow, which a chart doesn't say. `src/chart/parity.odin` ports
 SMEditor's answer (MIT; GPL ports elsewhere were not used): every placement of heels and toes on every row
 is tried, each move costs (moving far fast, double stepping, facing backwards, spinning, ...), and the
-cheapest path through the chart is the one a player would take. A row two feet can't cover in that model
-(a few hard doubles charts) leaves the chart without tech, as in SMEditor.
+cheapest path through the chart is the one a player would take. Where SMEditor gives up on a whole chart
+(a row two feet can't cover in its model), we don't: such a row may take a pad's down and up as one foot's
+bracket across the centre plate (how doubles players hit P1 DU + P2 DU), and a row still unplayable after
+that (hands) is stepped over with the feet where they were. Charts SMEditor solves come out the same.
 
 **Lists glide.** A swipe that lets go while moving keeps the finger's speed (over its last 100 ms) and slows
 to a stop, exponentially, covering speed x 0.35 s: a flick goes far, a slow drag stops under the finger. A
