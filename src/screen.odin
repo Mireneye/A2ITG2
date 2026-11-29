@@ -243,8 +243,7 @@ draw_songs_page :: proc(l: Layout) {
 		}
 
 		draw_play_button(l, top, list_top, i, .Songs)
-		draw_info_button(l, top, list_top, i, .Songs)
-		button_left := draw_tag_button(l, top, list_top, i, .Songs, compare_tagged(compare_key_song(state.pack_name, song.name)))
+		button_left := draw_tag_and_info(l, top, list_top, i, .Songs, compare_tagged(compare_key_song(state.pack_name, song.name)))
 
 		mark := sync_mark(song.sync) if i != state.copying else ""
 		mark_width := (len(mark) + 2) * CELL_WIDTH * scale if mark != "" else 0
@@ -323,11 +322,15 @@ draw_sync_page :: proc(l: Layout) {
 	list_top := clicks_top + row + scale
 	text_height := CELL_HEIGHT * scale
 	panel_height := 3 * text_height + 3 * row + 2 * scale
+	no_chart_height := text_height + row + 2 * scale // a folder without a readable chart: a line and DELETE
+	open_height :: proc(song: Stick_Row, panel_height, no_chart_height: int) -> int {
+		return no_chart_height if song.no_chart else panel_height
+	}
 
 	columns_for_name := name_columns(canvas.width, scale)
 	list_height := 0
 	for row in state.stick_rows do list_height += l.list_row + song_row_extra(len(wrap_name(strings.to_upper(row.song.name, context.temp_allocator), columns_for_name)), scale)
-	if state.sync_open >= 0 do list_height += panel_height
+	if state.sync_open >= 0 && state.sync_open < len(state.stick_rows) do list_height += open_height(state.stick_rows[state.sync_open], panel_height, no_chart_height)
 	state.sync_scroll = clamp(state.sync_scroll, 0, max(list_height - (l.bottom - list_top), 0))
 	row_top := list_top - state.sync_scroll
 	for &song, i in state.stick_rows {
@@ -335,7 +338,7 @@ draw_sync_page :: proc(l: Layout) {
 		open := i == state.sync_open
 		name_lines := wrap_name(strings.to_upper(song.song.name, context.temp_allocator), columns_for_name)
 		base := l.list_row + song_row_extra(len(name_lines), scale)
-		height := base + (panel_height if open else 0)
+		height := base + (open_height(song, panel_height, no_chart_height) if open else 0)
 		row_top += height
 		if top + height <= list_top || top >= l.bottom do continue
 		fill_rect(canvas, 0, top, canvas.width, height, u32(COLOR_ROW_ALT) if i % 2 == 1 else u32(COLOR_BACKGROUND))
@@ -344,16 +347,23 @@ draw_sync_page :: proc(l: Layout) {
 		details: string
 		switch {
 		case song.opening:   details = "READING THE CHART ..."
+		case song.no_chart:  details = "NO READABLE CHART"
 		case !song.opened:   details = "TAP TO OPEN"
 		case:                details = fmt.tprintf("%s  %s", format_offset(song.wanted), moved_text(&song))
 		}
 		if i == state.preview_song && state.preview_page == .Sync && state.preview == .Fetching do details = "READING THE SONG ..."
 		draw_play_button(l, top, list_top, i, .Sync)
-		draw_info_button(l, top, list_top, i, .Sync)
-		draw_tag_button(l, top, list_top, i, .Sync, compare_tagged(compare_key_stick(song.song.folder_id)))
+		draw_tag_and_info(l, top, list_top, i, .Sync, compare_tagged(compare_key_stick(song.song.folder_id)))
 		draw_wrapped_row(l, top, name_lines, details, COLOR_TEXT, COLOR_DIM, columns_for_name)
 		append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + base, l.bottom), target = Stick_Song_Tap{index = i}})
 		if open && song.opened do draw_sync_panel(l, top + base + scale, list_top, &song)
+		if open && song.no_chart {
+			// Nothing to sync, but the folder itself can go.
+			panel_top := top + base + scale
+			draw_text(canvas, fit("NO .SM OR .SSC CHART COULD BE READ", l.columns - 2), (MARGIN_CELLS + 2) * CELL_WIDTH * scale, panel_top, scale, COLOR_DIM)
+			labels := [1]string{"DELETE FOLDER"}
+			panel_buttons(l, panel_top + text_height, list_top, labels[:], -1, proc(i: int) -> Tap_Target { return Delete_Stick{} })
+		}
 	}
 	if len(state.stick_rows) == 0 {
 		message := "READING THE STICK ..." if state.stick_listing else "NO SONG FOLDERS HERE." if state.folder_ok else "PICK THE STICK ON SONGS."
@@ -395,30 +405,27 @@ draw_play_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (l
 	return left
 }
 
-// A song row's i button, left of its play button: opens the song page. Returns its left edge.
-@(private = "file")
-draw_info_button :: proc(l: Layout, top, list_top, index: int, page: Page) -> (left: int) {
-	scale := l.scale
-	width := l.list_row
-	left = l.canvas.width - 2 * width
-	fill_rect(l.canvas, left + 2 * scale, top + 2 * scale, width - 4 * scale, l.list_row - 4 * scale, COLOR_KEY)
-	symbol_scale := scale * 2
-	draw_text(l.canvas, "I", left + (width - CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT)
-	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Info_Tap{index = index, page = page}})
-	return left
-}
+// The column left of a song row's play button: the tag button on top (lit while the song is tagged for the
+// compare page), the I button (the song page) under it, each half the row's height and narrower than the
+// play square. Unlit, their symbols are dim so the play button leads. Returns the column's left edge.
+SIDE_COLUMN_SHARE :: 0.7 // the column's width, as a share of the play square's
 
-// A song row's tag button, left of its i button: lit while the song is tagged for the compare page.
-// Returns its left edge.
 @(private = "file")
-draw_tag_button :: proc(l: Layout, top, list_top, index: int, page: Page, tagged: bool) -> (left: int) {
+draw_tag_and_info :: proc(l: Layout, top, list_top, index: int, page: Page, tagged: bool) -> (left: int) {
 	scale := l.scale
-	width := l.list_row
-	left = l.canvas.width - 3 * width
-	fill_rect(l.canvas, left + 2 * scale, top + 2 * scale, width - 4 * scale, l.list_row - 4 * scale, COLOR_ACTIVE if tagged else COLOR_KEY)
-	symbol_scale := scale * 2
-	draw_text(l.canvas, GLYPH_TAG_TEXT, left + (width - CELL_WIDTH * symbol_scale) / 2, top + (l.list_row - GLYPH_HEIGHT * symbol_scale) / 2, symbol_scale, COLOR_TEXT if tagged else COLOR_DIM)
-	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Tag_Tap{index = index, page = page}})
+	width := int(f64(l.list_row) * SIDE_COLUMN_SHARE)
+	left = l.canvas.width - l.list_row - width
+	half := l.list_row / 2
+	gap := scale
+	// The tag.
+	fill_rect(l.canvas, left + gap, top + 2 * scale, width - 2 * gap, half - 2 * scale - gap / 2, COLOR_ACTIVE if tagged else COLOR_KEY)
+	icon_height := len(TAG_ICON) * scale
+	draw_icon(l.canvas, TAG_ICON[:], left + (width - GLYPH_WIDTH * scale) / 2, top + 2 * scale + (half - 2 * scale - icon_height) / 2, scale, COLOR_TEXT if tagged else COLOR_DIM)
+	append(&state.hits, Hit{top = max(top, list_top), bottom = min(top + half, l.bottom), left = left, right = left + width, target = Tag_Tap{index = index, page = page}})
+	// The I.
+	fill_rect(l.canvas, left + gap, top + half + gap / 2, width - 2 * gap, l.list_row - half - 2 * scale - gap / 2, COLOR_KEY)
+	draw_text(l.canvas, "I", left + (width - GLYPH_WIDTH * scale) / 2, top + half + (l.list_row - half - 2 * scale - GLYPH_HEIGHT * scale) / 2, scale, COLOR_DIM)
+	append(&state.hits, Hit{top = max(top + half, list_top), bottom = min(top + l.list_row, l.bottom), left = left, right = left + width, target = Info_Tap{index = index, page = page}})
 	return left
 }
 
@@ -527,12 +534,12 @@ draw_two_lines :: proc(l: Layout, top: int, first, second: string, first_color, 
 	draw_text(l.canvas, fit(second, second_columns if second_columns >= 0 else l.columns), margin, y + CELL_HEIGHT * l.scale, l.scale, second_color)
 }
 
-// Text columns left for a name: the row's width less its square buttons (play, i and tag on song rows, the
-// star on pack rows).
-name_columns :: proc(canvas_width, scale: int, buttons := 3) -> int {
+// Text columns left for a name: the row's width less its buttons, counted in play squares (on song rows the
+// play square and the tag and I column, 1 + SIDE_COLUMN_SHARE; the star on pack rows, 1).
+name_columns :: proc(canvas_width, scale: int, buttons := 1 + SIDE_COLUMN_SHARE) -> int {
 	columns := canvas_width / (CELL_WIDTH * scale) - 2 * MARGIN_CELLS
-	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // each button is a square as tall as a two-line row
-	return columns + MARGIN_CELLS - buttons * list_row / (CELL_WIDTH * scale) - 1
+	list_row := 2 * CELL_HEIGHT * scale + 6 * scale // the play square is as tall as a two-line row
+	return columns + MARGIN_CELLS - int(buttons * f64(list_row)) / (CELL_WIDTH * scale) - 1
 }
 
 // A long name split over lines of at most `columns`, at spaces where it can; a word longer than a line is cut.

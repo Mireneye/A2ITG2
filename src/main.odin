@@ -190,6 +190,7 @@ Stick_Row :: struct {
 	chart:     Stick_Chart, // heap ids, once opened
 	opened:    bool,
 	opening:   bool,
+	no_chart:  bool, // opened, but no chart could be read: the folder can still be deleted
 	wanted:    f64, // the #OFFSET shown: written to the stick, or on its way
 	sync:      Song_Sync,
 	measuring: bool,
@@ -462,7 +463,8 @@ handle_worker_messages :: proc() {
 				continue
 			}
 			row.opening = false
-			if chart.sm_id == "" do continue
+			row.no_chart = chart.sm_id == ""
+			if row.no_chart do continue
 			row.chart, row.opened, row.wanted = chart, true, chart.offset
 			if state.preview_page == .Sync && state.preview_song == m.index do player_set_offset(row.wanted)
 		case Stick_Offset_Written:
@@ -532,8 +534,10 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			say(.Waiting, "MEASURING THE SYNC ...", "READING THE SONG FROM THE STICK TAKES A FEW SECONDS.")
 			worker_ask(Measure_Stick_Song{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), sm_id = strings.clone(row.chart.sm_id), music_id = strings.clone(row.chart.music_id)})
 		case Delete_Stick:
-			row := open_stick_row()
-			if row == nil do return
+			// The folder goes whole, so its chart needn't have been read (a folder with a broken one too).
+			if state.sync_open < 0 || state.sync_open >= len(state.stick_rows) do return
+			row := &state.stick_rows[state.sync_open]
+			if !row.opened && !row.no_chart do return
 			ask(app, Confirm_Delete{stamp = state.stick_stamp, folder_id = strings.clone(row.song.folder_id), name = strings.clone(row.song.name)}, "Delete from the stick?",
 				fmt.tprintf("%s will be deleted from the stick, with all its files. This can't be undone.", row.song.name), "Delete")
 		case Reset_Stick:

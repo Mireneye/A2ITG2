@@ -96,14 +96,24 @@ draw_text :: proc(canvas: Canvas, text: string, x, y, scale: int, color: u32 = C
 	}
 }
 
+// An icon taller than the font's 7 rows, drawn like a glyph: one row per entry, leftmost pixel in bit 4.
+draw_icon :: proc(canvas: Canvas, icon: []u8, x, y, scale: int, color: u32) {
+	for bits, row in icon {
+		for column in 0 ..< GLYPH_WIDTH {
+			if bits & (0b10000 >> uint(column)) != 0 do fill_rect(canvas, x + column * scale, y + row * scale, scale, scale, color)
+		}
+	}
+}
+
+// The tag button's icon: a luggage tag hanging point up, its hole under the point; a row taller than a glyph.
+TAG_ICON := [8]u8{0b00100, 0b01010, 0b10001, 0b10101, 0b10001, 0b10001, 0b10001, 0b11111}
+
 // Control characters drawn as symbols.
 GLYPH_PLAY  :: 1
 GLYPH_PAUSE :: 2
 GLYPH_STICK :: 3
 GLYPH_STAR  :: 4
 GLYPH_STAR_TEXT :: "\x04" // GLYPH_STAR as a string
-GLYPH_TAG   :: 5
-GLYPH_TAG_TEXT :: "\x05"
 
 // Each glyph is 7 rows of 5 bits, leftmost pixel in the highest bit. Characters without a
 // glyph (lowercase is drawn upper-cased before it gets here) show as a hollow box, index 0.
@@ -153,7 +163,6 @@ FONT := [128][GLYPH_HEIGHT]u8{
 	GLYPH_PAUSE = {0b11011, 0b11011, 0b11011, 0b11011, 0b11011, 0b11011, 0b11011},
 	GLYPH_STICK = {0b01110, 0b01010, 0b11111, 0b11111, 0b11111, 0b11111, 0b01110}, // a USB stick: plug on top
 	GLYPH_STAR  = {0b00100, 0b00100, 0b11111, 0b01110, 0b01110, 0b11011, 0b10001}, // a five-pointed star
-	GLYPH_TAG   = {0b00111, 0b01001, 0b10001, 0b10101, 0b10001, 0b01001, 0b00111}, // a tag, its hole, pointing left
 	':' = {0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000},
 	';' = {0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b00100, 0b01000},
 	'-' = {0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000},
