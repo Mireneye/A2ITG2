@@ -71,6 +71,13 @@ cheapest path through the chart is the one a player would take. Where SMEditor g
 bracket across the centre plate (how doubles players hit P1 DU + P2 DU), and a row still unplayable after
 that (hands) is stepped over with the feet where they were. Charts SMEditor solves come out the same.
 
+**Freeze walls.** Several holds down at once, one let go and pressed again on the same arrow straight away
+while the others stay held (Anisakis's Challenge is the reference chart). `analysis.odin` counts each such
+re-press: a hold, not a roll, starting on the arrow where the last hold ended at most 1/8 beat before, with
+three or more holds down then, the new one included. Two holds handing over to each other is plain chaining
+and doesn't count. The song page shows the count as FW in the tech line (`WALL_LABEL` in `screen.odin`, one
+place to rename it) and a cyan strip under the graph's measures that have them; the compare table has a row.
+
 **Comparing two songs.** For the same song found in several packs (or a pack's version against the stick's):
 a song row's tag button (above I, left of play, on SONGS and SYNC) tags it, and the second tag opens the compare page
 over the page below. Both songs' graphs are stacked on one time and speed scale (each measure as wide as it

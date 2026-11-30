@@ -33,6 +33,11 @@ COLOR_BAD        :: 0xff_3c_44_d0 // #d0443c
 COLOR_TECH       :: 0xff_30_7a_e0 // #e07a30, the song page: steps that are tech
 COLOR_PLAIN      :: 0xff_90_a8_2a // #2aa890, plain steps
 COLOR_JUMPS      :: 0xff_e0_7a_8a // #8a7ae0, jumps and holds
+COLOR_WALL       :: 0xff_e0_d0_60 // #60d0e0, the strip under measures with freeze walls
+
+// Freeze walls' short name on the song and compare pages (chart/analysis.odin finds them). One place, so
+// it follows whatever players call them.
+WALL_LABEL :: "FW"
 
 @(rodata)
 SEARCH_BUTTON_LABEL := [Search_Kind]string{
@@ -749,7 +754,14 @@ draw_density_graph :: proc(l: Layout, y, graph_height: int, a: chart.Chart_Analy
 			mark_y := bottom - int(f64(graph_height) * min(m.burst / scale_nps, 1))
 			fill_rect(canvas, x0, mark_y, w, max(scale, 2), COLOR_TEXT)
 		}
+		// Freeze walls: a strip under the measure, below the graph (graph_wall_strip leaves room for it).
+		if m.walls > 0 do fill_rect(canvas, x0, bottom + scale, w, 2 * scale, COLOR_WALL)
 	}
+}
+
+// The room under a density graph for its freeze wall strip.
+graph_wall_strip :: proc(scale: int) -> int {
+	return 3 * scale
 }
 
 // The graph's legend, in its colours, wrapping onto a second line on narrow screens.
@@ -763,7 +775,7 @@ draw_graph_legend :: proc(l: Layout, y: ^int, content_top: int) {
 		label: string,
 	}
 	x := margin
-	for item in ([4]Legend{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP"}, {COLOR_PLAIN, "STEP"}, {COLOR_TEXT, "BURST"}}) {
+	for item in ([5]Legend{{COLOR_TECH, "TECH"}, {COLOR_JUMPS, "JUMP"}, {COLOR_PLAIN, "STEP"}, {COLOR_TEXT, "BURST"}, {COLOR_WALL, WALL_LABEL}}) {
 		width := (len(item.label) + 4) * CELL_WIDTH * scale
 		if x > margin && x + width > canvas.width - margin {
 			x = margin
@@ -828,7 +840,7 @@ draw_song_page :: proc(l: Layout) {
 		wrapped(l, &y, stream, COLOR_TEXT, content_top)
 		if a.tech_known {
 			t := a.tech_counts
-			wrapped(l, &y, fmt.tprintf("XO %d  FS %d  SS %d  BR %d  DS %d  JA %d%s", t[.Crossover], t[.Footswitch], t[.Sideswitch], t[.Bracket], t[.Doublestep], t[.Jack], fmt.tprintf("  HS %d", t[.Holdswitch]) if t[.Holdswitch] > 0 else ""), COLOR_TEXT, content_top)
+			wrapped(l, &y, fmt.tprintf("XO %d  FS %d  SS %d  BR %d  DS %d  JA %d%s%s", t[.Crossover], t[.Footswitch], t[.Sideswitch], t[.Bracket], t[.Doublestep], t[.Jack], fmt.tprintf("  HS %d", t[.Holdswitch]) if t[.Holdswitch] > 0 else "", fmt.tprintf("  %s %d", WALL_LABEL, a.freeze_walls) if a.freeze_walls > 0 else ""), COLOR_TEXT, content_top)
 		}
 		y += scale * 3
 
@@ -836,7 +848,7 @@ draw_song_page :: proc(l: Layout) {
 		// (faster than 16ths) go, both on one scale up to the fastest burst in the chart.
 		graph_height := canvas.height / 6
 		if y + graph_height > content_top && y < l.bottom do draw_density_graph(l, y, graph_height, a, max(a.peak_nps, a.peak_burst), 0)
-		y += graph_height + scale
+		y += graph_height + graph_wall_strip(scale) + scale
 		draw_graph_legend(l, &y, content_top)
 
 		if a.breakdown != "" {
@@ -924,7 +936,7 @@ draw_compare_page :: proc(l: Layout) {
 			}
 			y += l.row + scale * 2
 			if y + graph_height > content_top && y < l.bottom do draw_density_graph(l, y, graph_height, chosen(t).analysis, scale_nps, span)
-			y += graph_height + scale * 3
+			y += graph_height + graph_wall_strip(scale) + scale * 3
 		}
 	}
 	draw_graph_legend(l, &y, content_top)
@@ -979,6 +991,7 @@ draw_compare_page :: proc(l: Layout) {
 		{"DOUBLESTEPS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Doublestep]) }, true, false},
 		{"JACKS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Jack]) }, true, false},
 		{"HOLDSWITCH", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.tech_counts[.Holdswitch]) }, true, false},
+		{"FREEZE WALL", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.freeze_walls) }, false, false},
 		{"JUMPS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.jumps) }, false, false},
 		{"HANDS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.hands) }, false, false},
 		{"HOLDS", proc(a: chart.Chart_Analysis) -> f64 { return f64(a.holds) }, false, false},

@@ -67,7 +67,7 @@ dump_for_reference :: proc(t: ^testing.T) {
 // know of them). RE_Generate is tagged BR+XO+FS by its makers: those three should lead its tech.
 @(test)
 analysis_of_known_charts :: proc(t: ^testing.T) {
-	for path in ([?]string{"parity/re_generate.ssc", "parity/paradial.ssc", "parity/x_den.ssc", "parity/for_a_lifetime.sm", "parity/determinator.sm", "parity/monolith.sm", "parity/night_of_knights.sm"}) {
+	for path in ([?]string{"parity/re_generate.ssc", "parity/paradial.ssc", "parity/x_den.ssc", "parity/for_a_lifetime.sm", "parity/determinator.sm", "parity/monolith.sm", "parity/night_of_knights.sm", "parity/anisakis.sm"}) {
 		bytes, err := os.read_entire_file(strings.concatenate({PARITY_FIXTURES, path}, context.temp_allocator), context.allocator)
 		if err != nil do continue
 		defer delete(bytes)
@@ -88,6 +88,15 @@ analysis_of_known_charts :: proc(t: ^testing.T) {
 			marked := make([dynamic]int, context.temp_allocator)
 			for m, i in a.measures do if m.burst > 0 do append(&marked, i)
 			fmt.printfln("    burst marks at measures %v", marked[:])
+			walls := make([dynamic]int, context.temp_allocator)
+			for m, i in a.measures do if m.walls > 0 do append(&walls, i)
+			if a.freeze_walls > 0 do fmt.printfln("    freeze walls %d, at measures %v", a.freeze_walls, walls[:])
+			// Anisakis: walls of three and four holds, pressed again, in three sections of its Challenge
+			// (and its Medium, the same notes); its Hard and Easy only hand holds over two at a time.
+			if path == "parity/anisakis.sm" {
+				if c.meter == 14 do testing.expect_value(t, a.freeze_walls, 66)
+				if c.meter == 13 && a.holds < 150 do testing.expect_value(t, a.freeze_walls, 0)
+			}
 			if path == "parity/re_generate.ssc" {
 				for kind in ([?]Tech{.Bracket, .Crossover, .Footswitch}) do testing.expectf(t, tc[kind] > tc[.Sideswitch] && tc[kind] > tc[.Doublestep], "%v should lead", kind)
 			}

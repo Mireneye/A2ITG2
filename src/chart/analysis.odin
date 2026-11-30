@@ -15,6 +15,8 @@ import "core:strings"
 STREAM_MIN_STEPS :: 16
 BURST_ROWS :: 4      // a burst: this many steps in a row ...
 BURST_SPACING :: 1.0 / 6 // ... each at most this many beats after the last: 24ths or faster
+FREEZE_WALL_GAP :: 1.0 / 8 // beats between a hold's end and the same arrow's next hold, to count as pressing it again
+FREEZE_WALL_HELD :: 3     // holds down at once (the new one included) for a re-press to be a freeze wall
 TECH_RUN_SHARE :: 0.25 // from the test charts: tech streams run 25-38% tech rows, plain ones under 15%
 
 Chart_Ref :: struct {
@@ -134,6 +136,7 @@ Measure :: struct {
 	jumps:   int, // of them, rows with two arrows or more, or a hold or roll start
 	seconds: f64, // how long the measure lasts
 	burst:   f64, // steps per second of its fastest burst (faster than 16ths, see BURST_SPACING); 0 if none
+	walls:   int, // freeze wall re-presses starting in it (see FREEZE_WALL_GAP)
 }
 
 Chart_Analysis :: struct {
@@ -141,6 +144,7 @@ Chart_Analysis :: struct {
 	tech_counts:                              [Tech]int,
 	peak_nps:                                 f64, // the busiest measure's steps per second
 	peak_burst:                               f64, // the fastest burst's, for the graph's scale
+	freeze_walls:                             int, // holds pressed again inside a freeze wall
 	stream_measures, tech_stream_measures:    int,
 	breakdown:                                string, // "16 (4) 8*"
 	measures:                                 []Measure,
@@ -221,6 +225,31 @@ analyse_chart :: proc(chart: Chart_Ref, t: Timing, allocator := context.allocato
 		m := min(int(row_beats[r] / 4), measure_count - 1)
 		measures[m].burst = max(measures[m].burst, rate)
 		a.peak_burst = max(a.peak_burst, rate)
+	}
+
+	// Freeze walls: several holds down at once, one let go and pressed again on the same arrow straight away
+	// while the others stay held. Counted per re-press: a hold (not a roll) starting on the arrow where the
+	// last hold ended at most FREEZE_WALL_GAP beats before, with FREEZE_WALL_HELD or more holds down then
+	// (itself included). Two holds handing over to each other is plain hold chaining, not a wall.
+	Hold_Span :: struct {
+		start, end: f64,
+		column:     int,
+	}
+	hold_spans := make([dynamic]Hold_Span, context.temp_allocator)
+	for n in notes do if n.kind == .Hold && !n.roll do append(&hold_spans, Hold_Span{n.beat, n.beat + n.hold, n.column})
+	for h, i in hold_spans {
+		pressed_again := false
+		for k in 0 ..< i {
+			p := hold_spans[k]
+			if p.column == h.column && h.start - p.end >= -1e-6 && h.start - p.end <= FREEZE_WALL_GAP + 1e-6 do pressed_again = true
+		}
+		if !pressed_again do continue
+		held := 0
+		at := h.start + 1e-6
+		for o in hold_spans do if o.start <= at && at < o.end do held += 1
+		if held < FREEZE_WALL_HELD do continue
+		a.freeze_walls += 1
+		measures[min(int(h.start / 4), measure_count - 1)].walls += 1
 	}
 	a.measures = measures
 
