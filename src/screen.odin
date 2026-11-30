@@ -232,7 +232,9 @@ draw_songs_page :: proc(l: Layout) {
 				if status.pass > 1 do details = fmt.tprintf("SMALLER %d%% (TRY %d)", status.percent, status.pass)
 			}
 			if status.step == .Measuring do details = "CHECKING THE SYNC ..."
-			fill_rect(canvas, 0, top, int(f32(canvas.width) * fraction), base, COLOR_ACTIVE)
+			// Full is where the row's buttons begin: the bar doesn't run on behind them.
+			buttons_left := canvas.width - l.list_row - int(f64(l.list_row) * SIDE_COLUMN_SHARE)
+			fill_rect(canvas, 0, top, int(f32(buttons_left) * clamp(fraction, 0, 1)), base, COLOR_ACTIVE)
 		}
 		if i == state.preview_song && state.preview_page == .Songs {
 			#partial switch state.preview {
