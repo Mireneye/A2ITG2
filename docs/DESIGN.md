@@ -242,6 +242,19 @@ the old and swapped in: a renamed file on the stick gets a new document id, and 
 Instead the backup is written first, and a failed write says RESET puts the original back. Songs changed
 here are listed in `sync_backups/edited.txt` and their rows say EDITED, before they're opened too.
 
+**Rate mod copies (SYNC page).** The panel's bottom row (COPY 1.1X, 1.2X, 1.3X, 1.5X) makes a new song
+folder beside the open one, "<name> (1.2X)", with the audio played that much faster and pitch going up with
+it (as OpenITG's rate mods sound), and the chart's timing scaled to match: BPMs times the speed; #OFFSET,
+stops, the preview and #LASTSECONDHINT over it; the title says the speed (`chart/speed.odin`). A copy
+rather than a change, so nothing needs a backup and both versions are in the song wheel. The audio
+(`audio/speed.odin`): resampled through a windowed sinc (16 zero crossings, Blackman, cut at 95% of the new
+Nyquist), streamed between the decoder and the encoder, then encoded to the audio limit as an MP3
+conversion is; the length patch as on copying. Pitch-kept time stretching was weighed and left: it smears
+attacks, which a rhythm game needs sharp. Checked: a 1 kHz tone at 1.2x comes out at 1.2 kHz at full
+level; a 20 kHz tone, which 1.2x would fold to 20.1 kHz, is under -50 dB; every note of a 1.2x chart lands
+within 0.003 ms of its old time over 1.2; Doki at 1.2x measures -2.6 ms against its -3.3 at 1x. Other chart
+formats (.ssc, .dwi) stay behind; a copy that fails part way is taken off the stick again.
+
 **Previews.** The button at a song's right on SONGS downloads its chart and audio and plays the audio from
 the chart's `#SAMPLESTART`, the point the song wheel plays, until paused or the song ends. Decoding is the
 app's own (as the cabinet plays it), reaching the preview point by decoding and dropping, so it starts on the

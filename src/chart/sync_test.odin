@@ -12,6 +12,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/rand"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import "../audio"
@@ -337,4 +338,56 @@ sync_map_follows_a_drifting_song :: proc(t: ^testing.T) {
 	fmt.printfln("tmeob fixed: %v, shift %+.1f ms, contrast %.2f, rival %.2f", after.state, after.shift * 1000, after.contrast, after.rival)
 	testing.expect_value(t, after.state, audio.Match_State.Measured)
 	testing.expect(t, abs(after.shift) < MATCH_OK_MS / 1000, fmt.tprintf("left %.1f ms", after.shift * 1000))
+}
+
+// Rate mods (speed.odin, audio.ogg_at_speed): every note of the faster chart plays at its old time over
+// the speed; and a song encoded 1.2x faster still measures in sync against its 1.2x chart, its shift
+// shrunk by the speed.
+@(test)
+speed_keeps_the_sync :: proc(t: ^testing.T) {
+	for name in ([]string{"arabian", "clocks"}) {
+		sm, attacks, ok := load_song(name)
+		if !ok do continue
+		defer delete(sm)
+		defer audio.attacks_destroy(&attacks)
+		faster := at_speed(sm, 1.2)
+		defer delete(faster)
+		before, _ := read_timing(sm)
+		defer timing_destroy(&before)
+		after, _ := read_timing(faster)
+		defer timing_destroy(&after)
+		old := note_seconds(sm, before, context.temp_allocator)
+		new := note_seconds(faster, after, context.temp_allocator)
+		testing.expect_value(t, len(new), len(old))
+		worst: f64
+		for s, i in old do worst = max(worst, abs(new[i] - s / 1.2))
+		fmt.printfln("%s at 1.2x: notes within %.6f ms of their time / 1.2", name, worst * 1000)
+		testing.expect(t, worst < 0.0001, fmt.tprintf("%s: %.4f ms off", name, worst * 1000))
+		title, _ := tag_value(faster, "TITLE")
+		testing.expect(t, strings.has_suffix(title, "(1.2X)"), title)
+	}
+	sm, attacks, ok := load_song("doki")
+	if !ok do return
+	defer delete(sm)
+	defer audio.attacks_destroy(&attacks)
+	ogg, read_err := os.read_entire_file(SYNC_FIXTURES + "doki.ogg", context.allocator)
+	if read_err != nil do return
+	defer delete(ogg)
+	result, problem := audio.ogg_at_speed(ogg, 1.2, 8 * 1024 * 1024)
+	defer delete(result.ogg)
+	testing.expect_value(t, problem, audio.Convert_Problem.None)
+	faster_attacks, faster_ok := audio.ogg_attacks(result.ogg)
+	defer audio.attacks_destroy(&faster_attacks)
+	testing.expect(t, faster_ok)
+	timing, _ := read_timing(sm)
+	defer timing_destroy(&timing)
+	normal := audio.match_notes(attacks, note_seconds(sm, timing, context.temp_allocator))
+	faster := at_speed(sm, 1.2)
+	defer delete(faster)
+	faster_timing, _ := read_timing(faster)
+	defer timing_destroy(&faster_timing)
+	sped := audio.match_notes(faster_attacks, note_seconds(faster, faster_timing, context.temp_allocator))
+	fmt.printfln("doki: %.1f s, %d kbps; at 1x %+.1f ms (contrast %.1f), at 1.2x %+.1f ms (contrast %.1f)", result.seconds, result.bitrate / 1000, normal.shift * 1000, normal.contrast, sped.shift * 1000, sped.contrast)
+	testing.expect_value(t, sped.state, audio.Match_State.Measured)
+	testing.expect(t, abs(sped.shift - normal.shift / 1.2) < 0.002, fmt.tprintf("%.1f ms against %.1f / 1.2", sped.shift * 1000, normal.shift * 1000))
 }

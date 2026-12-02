@@ -328,7 +328,7 @@ draw_sync_page :: proc(l: Layout) {
 	clicks_top := header_top + row
 	list_top := clicks_top + row + scale
 	text_height := CELL_HEIGHT * scale
-	panel_height := SYNC_PANEL_LINES * text_height + 3 * row + 2 * scale
+	panel_height := SYNC_PANEL_LINES * text_height + SYNC_PANEL_ROWS * row + 2 * scale
 	no_chart_height := text_height + row + 2 * scale // a folder without a readable chart: a line and DELETE
 	open_height :: proc(song: Stick_Row, panel_height, no_chart_height: int) -> int {
 		return no_chart_height if song.no_chart else panel_height
@@ -528,11 +528,21 @@ draw_sync_panel :: proc(l: Layout, top, list_top: int, song: ^Stick_Row) {
 		}
 		return Delete_Stick{}
 	})
+	// Rate mod copies (stick_speed_copy): a new song folder beside this one, played faster. Dim while
+	// one is being made.
+	speed_labels: [len(SPEEDS)]string
+	for speed, i in SPEEDS do speed_labels[i] = fmt.tprintf("COPY %s", chart.speed_label(speed))
+	speed_dims: bit_set[0 ..< 8]
+	if state.making_speed do speed_dims = {0, 1, 2, 3}
+	panel_buttons(l, buttons_top + 3 * row, list_top, speed_labels[:], -1, dims = speed_dims, target_of = proc(i: int) -> Tap_Target {
+		return Make_Speed{speed = i}
+	})
 }
 
 // Text lines a SYNC panel has above its buttons: ORIGINAL, MEASURED, the map strip, its reading, its fix,
 // and one blank.
 SYNC_PANEL_LINES :: 6
+SYNC_PANEL_ROWS  :: 4 // steps, nudges, tools, rate mod copies
 
 // What a stick song's sync map reads, and its fix, for the SYNC panel.
 @(private = "file")

@@ -61,10 +61,12 @@ ogg_shrink :: proc(ogg: []u8, target_bytes: int, on_progress: Progress_Proc = ni
 }
 
 @(private)
-to_ogg :: proc(format: Source_Format, source: []u8, target_bytes: int, on_progress: Progress_Proc, data: rawptr) -> (result: Conversion, problem: Convert_Problem) {
+to_ogg :: proc(format: Source_Format, source: []u8, target_bytes: int, on_progress: Progress_Proc, data: rawptr, speed := 1.0) -> (result: Conversion, problem: Convert_Problem) {
 	// Count the samples first: decoding is far faster than encoding, and the bitrate needs the length.
-	// (For an Ogg this is also its real length: a length-patched Ogg states a shorter one.)
+	// (For an Ogg this is also its real length: a length-patched Ogg states a shorter one.) Played faster
+	// (speed.odin), the song is that much shorter.
 	frames, channels, rate := count_samples(format, source) or_return
+	frames = int(f64(frames) / speed)
 	result.channels, result.sample_rate = channels, rate
 	result.seconds = f64(frames) / f64(rate)
 	if frames == 0 do return result, .Not_Mp3
@@ -72,7 +74,7 @@ to_ogg :: proc(format: Source_Format, source: []u8, target_bytes: int, on_progre
 	bitrate := clamp(int(f64(target_bytes) * 8 * FRAMING_MARGIN / result.seconds), LOWEST_BITRATE, HIGHEST_BITRATE)
 	for pass in 1..=MAX_PASSES {
 		report := Progress_Report{on_progress = on_progress, data = data, pass = pass, total_frames = frames, last_percent = -1}
-		ogg, used_bitrate, encode_problem := encode_pass(format, source, channels, rate, bitrate, &report)
+		ogg, used_bitrate, encode_problem := encode_pass(format, source, channels, rate, bitrate, &report, speed)
 		if encode_problem != .None do return result, encode_problem
 		result.passes = pass
 		if len(ogg) <= target_bytes {
@@ -174,7 +176,7 @@ report_progress :: proc(report: ^Progress_Report, frames: int) {
 }
 
 @(private)
-encode_pass :: proc(format: Source_Format, source: []u8, channels, rate, wanted_bitrate: int, report: ^Progress_Report) -> (ogg: []u8, bitrate: int, problem: Convert_Problem) {
+encode_pass :: proc(format: Source_Format, source: []u8, channels, rate, wanted_bitrate: int, report: ^Progress_Report, speed := 1.0) -> (ogg: []u8, bitrate: int, problem: Convert_Problem) {
 	info: Vorbis_Info
 	vorbis_info_init(&info)
 	defer vorbis_info_clear(&info)
@@ -222,17 +224,33 @@ encode_pass :: proc(format: Source_Format, source: []u8, channels, rate, wanted_
 		delete(out)
 		return nil, bitrate, .Not_Mp3
 	}
-	for samples in source_next(&s) {
+	encode :: proc(samples: []f32, channels: int, dsp: ^Vorbis_Dsp_State, block: ^Vorbis_Block, stream: ^Ogg_Stream_State, out: ^[dynamic]u8, report: ^Progress_Report) {
 		count := len(samples) / channels
-		if count == 0 do continue
-		buffer := vorbis_analysis_buffer(&dsp, c.int(count))
+		if count == 0 do return
+		buffer := vorbis_analysis_buffer(dsp, c.int(count))
 		for channel in 0..<channels {
 			destination := buffer[channel]
 			for i in 0..<count do destination[i] = samples[i * channels + channel]
 		}
-		vorbis_analysis_wrote(&dsp, c.int(count))
-		drain(&dsp, &block, &stream, &out)
+		vorbis_analysis_wrote(dsp, c.int(count))
+		drain(dsp, block, stream, out)
 		report_progress(report, count)
+	}
+	if speed == 1 {
+		for samples in source_next(&s) do encode(samples, channels, &dsp, &block, &stream, &out, report)
+	} else {
+		resampler := speed_resampler_make(speed, channels)
+		defer speed_resampler_destroy(&resampler)
+		for samples in source_next(&s) {
+			speed_resampler_feed(&resampler, samples)
+			for faster := speed_resampler_take(&resampler); len(faster) > 0; faster = speed_resampler_take(&resampler) {
+				encode(faster, channels, &dsp, &block, &stream, &out, report)
+			}
+		}
+		speed_resampler_feed(&resampler, nil, ended = true)
+		for faster := speed_resampler_take(&resampler); len(faster) > 0; faster = speed_resampler_take(&resampler) {
+			encode(faster, channels, &dsp, &block, &stream, &out, report)
+		}
 	}
 	vorbis_analysis_wrote(&dsp, 0) // the end of the song
 	drain(&dsp, &block, &stream, &out)

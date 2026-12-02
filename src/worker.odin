@@ -75,6 +75,15 @@ Reset_Stick_Song :: struct {
 	sm_id:     string,
 }
 
+// A rate mod copy of a stick song (stick_speed_copy): a new folder beside it.
+Make_Speed_Copy :: struct {
+	tree:      string,
+	folder_id: string,
+	name:      string,
+	speed:     f64,
+	options:   Copy_Options,
+}
+
 // The sync map's fix, written into the chart on the stick (behind the same backup as the offset).
 Apply_Stick_Fix :: struct {
 	index:     int,
@@ -160,6 +169,7 @@ Job :: union {
 	Reset_Stick_Song,
 	Measure_Stick_Song,
 	Apply_Stick_Fix,
+	Make_Speed_Copy,
 }
 
 Song_Row :: struct {
@@ -238,6 +248,10 @@ Stick_Measured :: struct {
 	sync_map: chart.Sync_Map, // heap (chart.sync_map_destroy)
 }
 
+Speed_Copy_Made :: struct {
+	ok: bool,
+}
+
 Stick_Fix_Applied :: struct {
 	index:  int,
 	stamp:  int,
@@ -274,6 +288,7 @@ Message :: union {
 	Stick_Reset_Done,
 	Stick_Measured,
 	Stick_Fix_Applied,
+	Speed_Copy_Made,
 }
 
 @(private = "file") jobs_lock:     sync.Mutex
@@ -425,6 +440,25 @@ worker_main :: proc() {
 			sync, sync_map, problem := stick_measure(j.tree, j.sm_id, j.music_id)
 			if problem != "" do say_from_worker(.Bad, "COULD NOT READ THE SONG FROM THE STICK", problem)
 			tell(Stick_Measured{index = j.index, stamp = j.stamp, sync = sync, sync_map = sync_map})
+		case Make_Speed_Copy:
+			defer delete(j.tree)
+			defer delete(j.folder_id)
+			defer delete(j.name)
+			label := chart.speed_label(j.speed)
+			Speed_Progress :: struct {
+				label: string,
+			}
+			progress := Speed_Progress{label = label}
+			made, problem := stick_speed_copy(j.tree, j.folder_id, j.name, j.speed, j.options, proc(data: rawptr, percent, pass: int) {
+				p := (^Speed_Progress)(data)
+				say_from_worker(.Waiting, fmt.tprintf("MAKING THE %s COPY ... %d%%", p.label, percent), "THE ORIGINAL STAYS AS IT IS." if pass == 1 else fmt.tprintf("PASS %d: THE FIRST CAME OUT OVER THE AUDIO LIMIT", pass))
+			}, &progress)
+			if problem != "" {
+				say_from_worker(.Bad, fmt.tprintf("COULD NOT MAKE THE %s COPY", label), problem)
+			} else {
+				say_from_worker(.Good, fmt.tprintf("MADE %s", strings.to_upper(made, context.temp_allocator)), "IT'S ON THE STICK BESIDE THE ORIGINAL.")
+			}
+			tell(Speed_Copy_Made{ok = problem == ""})
 		case Apply_Stick_Fix:
 			defer delete(j.tree)
 			defer delete(j.folder_id)

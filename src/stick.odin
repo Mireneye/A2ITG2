@@ -379,3 +379,76 @@ mark_edited :: proc(tree, folder_id: string, edited: bool) {
 	if !os.exists(folder) do os.make_directory(folder)
 	_ = os.write_entire_file(fmt.tprintf("%s/%s", folder, EDITED_INDEX), transmute([]u8)strings.join(keys[:], "\n", context.temp_allocator))
 }
+
+/*
+A rate mod copy: a new song folder beside the original, "<name> (1.2X)", with the song's audio played
+`speed` times as fast (audio.ogg_at_speed: pitch goes up with it) and its chart's timing scaled to match
+(chart.at_speed: the title says the speed too). The original is left as it is, so both are in the song
+wheel and nothing needs a backup. The other files (banner, background, ...) come along unchanged; other
+chart formats (.ssc, .dwi) stay behind, their timing being for the original speed. A copy that fails part
+way is taken off the stick again, so no half song is left in the wheel.
+*/
+SPEEDS        := [4]f64{1.1, 1.2, 1.3, 1.5} // the SYNC panel's speed row
+OTHER_CHARTS  :: [4]string{".ssc", ".dwi", ".ksf", ".bms"}
+
+stick_speed_copy :: proc(tree, folder_id, song_name: string, speed: f64, options: Copy_Options, on_progress: audio.Progress_Proc, data: rawptr) -> (made: string, problem: string) {
+	children, list_problem := list_children(Folder_Ref{tree = tree, document_id = folder_id})
+	if list_problem != "" do return "", list_problem
+	defer children_destroy(children)
+	sm_index := -1
+	for child, i in children {
+		if !child.is_folder && strings.has_suffix(strings.to_lower(child.name, context.temp_allocator), ".sm") {
+			sm_index = i
+			break
+		}
+	}
+	if sm_index < 0 do return "", "NO .SM CHART IN THIS FOLDER"
+	text, read_problem := read_document(tree, children[sm_index].id)
+	if read_problem != "" do return "", read_problem
+	defer delete(text)
+	named, _ := chart.tag_value(string(text), "MUSIC")
+	music := stick_music(children, named)
+	if music < 0 do return "", "THE SONG HAS NO AUDIO IN ITS FOLDER"
+	if !strings.has_suffix(strings.to_lower(children[music].name, context.temp_allocator), ".ogg") do return "", "THE SONG'S AUDIO ISN'T AN OGG"
+
+	made = fmt.tprintf("%s (%s)", song_name, chart.speed_label(speed))
+	if existing := stick_find(tree, made, context.temp_allocator); existing != "" do return "", fmt.tprintf("THERE IS ALREADY A %s COPY", chart.speed_label(speed))
+
+	ogg, ogg_problem := read_document(tree, children[music].id)
+	if ogg_problem != "" do return "", ogg_problem
+	defer delete(ogg)
+	faster, convert_problem := audio.ogg_at_speed(ogg, speed, options.audio_limit, on_progress, data)
+	#partial switch convert_problem {
+	case .None:
+	case .Not_Mp3:      return "", "THE OGG COULDN'T BE READ"
+	case .Decode_Error: return "", "THE OGG IS DAMAGED PART-WAY"
+	case:               return "", convert_problem_text(convert_problem, options.audio_limit).what
+	}
+	defer delete(faster.ogg)
+	if options.length_patch do audio.ogg_length_patch(faster.ogg)
+	faster_chart := chart.at_speed(string(text), speed, context.temp_allocator)
+
+	root, root_problem := root_folder(tree, context.temp_allocator)
+	if root_problem != "" do return "", root_problem
+	folder, folder_problem := create_folder(root, made, context.temp_allocator)
+	if folder_problem != "" do return "", folder_problem
+	failed :: proc(tree: string, folder: Folder_Ref, what: string) -> (string, string) {
+		_ = delete_document(tree, folder.document_id) // no half song left in the wheel
+		return "", what
+	}
+	if write_problem := write_file(folder, children[music].name, faster.ogg, "audio/ogg"); write_problem != "" do return failed(tree, folder, write_problem)
+	if write_problem := write_file(folder, children[sm_index].name, transmute([]u8)faster_chart); write_problem != "" do return failed(tree, folder, write_problem)
+	for child, i in children {
+		if child.is_folder || i == music || i == sm_index do continue
+		lower := strings.to_lower(child.name, context.temp_allocator)
+		other_chart := false
+		for extension in OTHER_CHARTS do if strings.has_suffix(lower, extension) do other_chart = true
+		if other_chart do continue
+		bytes, copy_problem := read_document(tree, child.id)
+		if copy_problem != "" do return failed(tree, folder, copy_problem)
+		write_problem := write_file(folder, child.name, bytes)
+		delete(bytes)
+		if write_problem != "" do return failed(tree, folder, write_problem)
+	}
+	return made, ""
+}

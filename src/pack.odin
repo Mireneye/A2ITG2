@@ -399,7 +399,6 @@ sync_from_attacks :: proc(chart_text: string, timing: chart.Timing, attacks: aud
 	return
 }
 
-@(private = "file")
 convert_problem_text :: proc(problem: audio.Convert_Problem, limit: int) -> Pack_Problem {
 	switch problem {
 	case .None:            return {}
