@@ -72,6 +72,8 @@ jobs:
 
       - name: Tests (zip reader, TLS, audio sync and size)
         run: |
+          # Refresh first: a stale package list on the runner gives 404s.
+          sudo apt-get update -q > /dev/null
           sudo apt-get install -y -q lame > /dev/null
           # Odin's stb_vorbis plays the converted Oggs back in the audio tests.
           mkdir -p ~/odin/vendor/stb/lib
