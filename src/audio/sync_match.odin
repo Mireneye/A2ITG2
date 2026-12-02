@@ -45,18 +45,31 @@ Match :: struct {
 	rival:    f64, // the best rival's share of the best (what MATCH_RIVAL_RATIO checks)
 }
 
-match_notes :: proc(attacks: Attacks, note_seconds: []f64) -> Match {
+// Where to look and what makes a measurement trustworthy. The whole song looks MATCH_SPAN either way of
+// 0. A short stretch of it (the sync map, chart/sync_map.odin) has fewer notes, and looks only a little
+// way either side of the whole song's shift: a stream of 16ths fits the music one 16th off nearly as well
+// as on it, so a wide look can't tell the two apart in a few measures.
+Match_Rules :: struct {
+	min_notes:   int,
+	rival_ratio: f64,
+	center:      f64, // seconds: the middle of the shifts tried
+	span:        f64, // seconds tried either side of it
+}
+
+MATCH_WHOLE_SONG :: Match_Rules{min_notes = MATCH_MIN_NOTES, rival_ratio = MATCH_RIVAL_RATIO, span = MATCH_SPAN}
+
+match_notes :: proc(attacks: Attacks, note_seconds: []f64, rules := MATCH_WHOLE_SONG) -> Match {
 	used := make([dynamic]f64, 0, len(note_seconds), context.temp_allocator)
 	for t in note_seconds {
 		if t > MATCH_EDGE && t < attacks.song_seconds - MATCH_EDGE do append(&used, t)
 	}
 	result := Match{state = .Unsure, notes = len(used)}
-	if len(used) < MATCH_MIN_NOTES || len(attacks.strength) == 0 do return result
+	if len(used) < rules.min_notes || len(attacks.strength) == 0 do return result
 
-	steps := int(math.round(MATCH_SPAN / MATCH_STEP))
+	steps := int(math.round(rules.span / MATCH_STEP))
 	scores := make([]f64, 2 * steps + 1, context.temp_allocator)
 	for &score, i in scores {
-		shift := f64(i - steps) * MATCH_STEP
+		shift := rules.center + f64(i - steps) * MATCH_STEP
 		sum: f64
 		for t in used do sum += strength_at(attacks, t + shift)
 		score = sum / f64(len(used))
@@ -82,12 +95,20 @@ match_notes :: proc(attacks: Attacks, note_seconds: []f64) -> Match {
 		curve := a - 2 * b + c
 		if curve != 0 do refine = 0.5 * (a - c) / curve
 	}
-	result.shift = (f64(best - steps) + refine) * MATCH_STEP + MATCH_BIAS
+	result.shift = rules.center + (f64(best - steps) + refine) * MATCH_STEP + MATCH_BIAS
 	result.contrast = scores[best] / average
 	result.rival = rival / scores[best]
 	at_edge := best == 0 || best == len(scores) - 1
-	if result.contrast >= MATCH_MIN_CONTRAST && result.rival < MATCH_RIVAL_RATIO && !at_edge do result.state = .Measured
+	if result.contrast >= MATCH_MIN_CONTRAST && result.rival < rules.rival_ratio && !at_edge do result.state = .Measured
 	return result
+}
+
+// How strongly the music attacks under notes moved by `shift` (as match_notes reports shifts: bias
+// included), all together. For telling which of two placements fits a run of notes better.
+strength_under :: proc(a: Attacks, note_seconds: []f64, shift: f64) -> f64 {
+	sum: f64
+	for t in note_seconds do sum += strength_at(a, t + shift - MATCH_BIAS)
+	return sum
 }
 
 // The strength at a time, between its two nearest samples.

@@ -328,7 +328,7 @@ draw_sync_page :: proc(l: Layout) {
 	clicks_top := header_top + row
 	list_top := clicks_top + row + scale
 	text_height := CELL_HEIGHT * scale
-	panel_height := 3 * text_height + 3 * row + 2 * scale
+	panel_height := SYNC_PANEL_LINES * text_height + 3 * row + 2 * scale
 	no_chart_height := text_height + row + 2 * scale // a folder without a readable chart: a line and DELETE
 	open_height :: proc(song: Stick_Row, panel_height, no_chart_height: int) -> int {
 		return no_chart_height if song.no_chart else panel_height
@@ -358,6 +358,7 @@ draw_sync_page :: proc(l: Layout) {
 		case !song.opened:   details = "TAP TO OPEN"
 		case:                details = fmt.tprintf("%s  %s", format_offset(song.wanted), moved_text(&song))
 		}
+		if song.song.edited && !song.opening do details = fmt.tprintf("EDITED  %s", details if song.opened else "TAP TO OPEN")
 		if i == state.preview_song && state.preview_page == .Sync && state.preview == .Fetching do details = "READING THE SONG ..."
 		draw_play_button(l, top, list_top, i, .Sync)
 		draw_tag_and_info(l, top, list_top, i, .Sync, compare_tagged(compare_key_stick(song.song.folder_id)))
@@ -477,26 +478,99 @@ draw_sync_panel :: proc(l: Layout, top, list_top: int, song: ^Stick_Row) {
 	}
 	draw_text(canvas, fit(measured, l.columns - 2), margin, top + text_height, scale, color)
 
-	buttons_top := top + 3 * text_height
+	// The sync map: one block per stretch, coloured by how it sits, a white tick at each step the fix
+	// puts a stop on; then what the map reads and the fix.
+	strip_top := top + 2 * text_height + scale
+	strip_left, strip_width := margin, canvas.width - 2 * margin
+	sections := song.sync_map.sections
+	if len(sections) > 0 {
+		for section, i in sections {
+			x0 := strip_left + i * strip_width / len(sections)
+			x1 := strip_left + (i + 1) * strip_width / len(sections)
+			block := u32(COLOR_KEY) // not measured
+			switch {
+			case section.outlier:                                   block = COLOR_DIM
+			case !section.measured:
+			case abs(section.shift) < chart.SYNC_IN_SYNC:            block = COLOR_PLAIN
+			case section.shift > 0:                                 block = COLOR_TECH  // notes early
+			case:                                                   block = COLOR_JUMPS // notes late
+			}
+			fill_rect(canvas, x0, strip_top, max(x1 - x0 - (1 if x1 - x0 > 2 else 0), 1), text_height - 2 * scale, block)
+		}
+		measures := len(sections) * chart.SYNC_SECTION_MEASURES
+		for stop in song.sync_map.stops {
+			x := strip_left + stop.measure * strip_width / measures
+			fill_rect(canvas, x, strip_top - scale, max(scale, 2), text_height, COLOR_TEXT)
+		}
+	} else {
+		fill_rect(canvas, strip_left, strip_top, strip_width, text_height - 2 * scale, COLOR_KEY)
+	}
+	reading, fix := sync_map_text(song)
+	draw_text(canvas, fit(reading, l.columns - 2), margin, top + 3 * text_height, scale, COLOR_TEXT if len(sections) > 0 else COLOR_DIM)
+	draw_text(canvas, fit(fix, l.columns - 2), margin, top + 4 * text_height, scale, COLOR_TEXT if fix_ready(song) else COLOR_DIM)
+
+	buttons_top := top + SYNC_PANEL_LINES * text_height
 	step_labels: [len(SYNC_STEPS)]string
 	for label, i in SYNC_STEP_LABELS do step_labels[i] = label
 	panel_buttons(l, buttons_top, list_top, step_labels[:], state.sync_step, proc(i: int) -> Tap_Target { return Pick_Sync_Step{step = i} })
 	nudge_labels := [2]string{"NOTES EARLIER", "NOTES LATER"}
 	panel_buttons(l, buttons_top + row, list_top, nudge_labels[:], -1, proc(i: int) -> Tap_Target { return Nudge_Notes{earlier = i == 0} })
-	// RESET is dim with nothing to undo. DELETE asks first (an Android dialog).
-	tool_labels := [3]string{"MEASURE", "RESET", "DELETE"}
-	panel_buttons(l, buttons_top + 2 * row, list_top, tool_labels[:], -1, dim = -1 if song.chart.has_backup else 1, target_of = proc(i: int) -> Tap_Target {
+	// APPLY is dim with no fix to write, RESET with nothing to undo. DELETE asks first (an Android dialog).
+	tool_labels := [4]string{"MEASURE", "APPLY", "RESET", "DELETE"}
+	dims: bit_set[0 ..< 8]
+	if !fix_ready(song) do dims += {1}
+	if !song.chart.has_backup do dims += {2}
+	panel_buttons(l, buttons_top + 2 * row, list_top, tool_labels[:], -1, dims = dims, target_of = proc(i: int) -> Tap_Target {
 		switch i {
 		case 0: return Measure_Stick{}
-		case 1: return Reset_Stick{}
+		case 1: return Apply_Fix{}
+		case 2: return Reset_Stick{}
 		}
 		return Delete_Stick{}
 	})
 }
 
+// Text lines a SYNC panel has above its buttons: ORIGINAL, MEASURED, the map strip, its reading, its fix,
+// and one blank.
+SYNC_PANEL_LINES :: 6
+
+// What a stick song's sync map reads, and its fix, for the SYNC panel.
+@(private = "file")
+sync_map_text :: proc(song: ^Stick_Row) -> (reading, fix: string) {
+	m := song.sync_map
+	if song.measuring do return "MAP: MEASURING ...", ""
+	if len(m.sections) == 0 do return "MAP: MEASURE TO SEE IT", ""
+	late_or_early :: proc(ms: f64) -> string { return fmt.tprintf("%.0f MS %s", abs(ms), "EARLY" if ms > 0 else "LATE") }
+	switch m.shape {
+	case .Unclear:
+		return "MAP: TOO FEW CLEAR STRETCHES", "NO FIX: THE MUSIC IS HARD TO READ"
+	case .In_Sync:
+		return "MAP: STEADY, IN SYNC", "NO FIX NEEDED"
+	case .Offset:
+		reading = fmt.tprintf("MAP: STEADY, NOTES %s", late_or_early((song.sync.offset - m.offset) * 1000))
+		fix = fmt.tprintf("FIX: OFFSET %s", format_offset(m.offset))
+	case .Jumps:
+		b := strings.builder_make(context.temp_allocator)
+		strings.write_string(&b, "MAP: JUMPS AT M")
+		for stop, i in m.stops do fmt.sbprintf(&b, "%s%d", ", M" if i > 0 else "", stop.measure + 1)
+		fmt.sbprintf(&b, ", FIX FITS %.0f%%", m.fits * 100)
+		reading = strings.to_string(b)
+		if len(m.stops) == 1 {
+			fix = fmt.tprintf("FIX: OFFSET %s + %.0f MS STOP", format_offset(m.offset), m.stops[0].seconds * 1000)
+		} else {
+			fix = fmt.tprintf("FIX: OFFSET %s + %d STOPS", format_offset(m.offset), len(m.stops))
+		}
+	case .Drift:
+		reading = fmt.tprintf("MAP: DRIFTS %.0f MS OVER THE SONG", abs(m.drift) * 1000)
+		fix = fmt.tprintf("FIX: BPM %.3f, OFFSET %s", m.bpm, format_offset(m.offset)) if m.bpm > 0 else "NO FIX: THE CHART HAS SEVERAL BPMS"
+	}
+	if song.wanted != song.sync.offset do fix = "NUDGED SINCE: MEASURE AGAIN FOR A FIX"
+	return
+}
+
 // Buttons inside the scrolling list: tappable only while wholly in view.
 @(private = "file")
-panel_buttons :: proc(l: Layout, top, list_top: int, labels: []string, chosen: int, target_of: proc(i: int) -> Tap_Target, dim := -1) {
+panel_buttons :: proc(l: Layout, top, list_top: int, labels: []string, chosen: int, target_of: proc(i: int) -> Tap_Target, dims: bit_set[0 ..< 8] = {}) {
 	width := l.canvas.width / len(labels)
 	visible := top >= list_top && top + l.row <= l.bottom
 	for label, i in labels {
@@ -504,7 +578,7 @@ panel_buttons :: proc(l: Layout, top, list_top: int, labels: []string, chosen: i
 		lit := i == chosen
 		fill_rect(l.canvas, left + 2 * l.scale, top + l.scale, width - 4 * l.scale, l.row - 3 * l.scale, COLOR_ACTIVE if lit else COLOR_KEY)
 		label_y := top + (l.row - l.scale - GLYPH_HEIGHT * l.scale) / 2
-		draw_text(l.canvas, label, left + (width - len(label) * CELL_WIDTH * l.scale) / 2, label_y, l.scale, COLOR_DIM if i == dim else COLOR_TEXT)
+		draw_text(l.canvas, label, left + (width - len(label) * CELL_WIDTH * l.scale) / 2, label_y, l.scale, COLOR_DIM if i in dims else COLOR_TEXT)
 		if visible do append(&state.hits, Hit{top = top, bottom = top + l.row, left = left, right = left + width, target = target_of(i)})
 	}
 }

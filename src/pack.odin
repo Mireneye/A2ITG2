@@ -384,6 +384,10 @@ measure_sync :: proc(chart_text: string, ogg: []u8) -> (sync: Song_Sync) {
 	attacks, attacks_ok := audio.ogg_attacks(ogg)
 	if !attacks_ok do return
 	defer audio.attacks_destroy(&attacks)
+	return sync_from_attacks(chart_text, timing, attacks)
+}
+
+sync_from_attacks :: proc(chart_text: string, timing: chart.Timing, attacks: audio.Attacks) -> (sync: Song_Sync) {
 	notes := chart.note_seconds(chart_text, timing)
 	defer delete(notes)
 	match := audio.match_notes(attacks, notes)

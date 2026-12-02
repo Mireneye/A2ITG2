@@ -69,6 +69,14 @@ beat_seconds :: proc(t: Timing, beat: f64) -> f64 {
 // The moments with a note to step on in any chart (taps, hold and roll heads), in order, each
 // moment once. Mines, hold ends and lifts don't count: nothing is stepped on there.
 note_seconds :: proc(sm: string, t: Timing, allocator := context.allocator) -> []f64 {
+	beats := note_beats(sm, context.temp_allocator)
+	seconds := make([]f64, len(beats), allocator)
+	for beat, i in beats do seconds[i] = beat_seconds(t, beat)
+	return seconds
+}
+
+// The beats of every row with a step, all charts together, in order, each once.
+note_beats :: proc(sm: string, allocator := context.allocator) -> []f64 {
 	beats := make([dynamic]f64, context.temp_allocator)
 	rest := sm
 	for {
@@ -84,14 +92,14 @@ note_seconds :: proc(sm: string, t: Timing, allocator := context.allocator) -> [
 		rest = rest[end:]
 	}
 	slice.sort(beats[:])
-	seconds := make([dynamic]f64, 0, len(beats), allocator)
+	unique := make([dynamic]f64, 0, len(beats), allocator)
 	last := min(f64)
 	for beat in beats {
 		if beat - last < 1e-6 do continue
 		last = beat
-		append(&seconds, beat_seconds(t, beat))
+		append(&unique, beat)
 	}
-	return seconds[:]
+	return unique[:]
 }
 
 // A metronome's beat: when it falls with #OFFSET 0 (the time with an offset is `seconds - offset`, so

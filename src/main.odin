@@ -54,6 +54,7 @@ import "core:fmt"
 import "core:log"
 import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sys/android"
@@ -124,6 +125,7 @@ Tap_Target :: union {
 	Pick_Sync_Step,
 	Nudge_Notes,
 	Measure_Stick,
+	Apply_Fix,
 	Reset_Stick,
 	Delete_Stick,
 	Star_Tap,
@@ -174,6 +176,7 @@ Pick_Sync_Step   :: struct { step: int }
 Nudge_Notes      :: struct { earlier: bool }
 Measure_Stick    :: struct {}
 Reset_Stick      :: struct {}
+Apply_Fix        :: struct {} // the open SYNC song's sync map fix, into its chart
 Delete_Stick     :: struct {}
 
 // What a yes in the confirmation dialog (confirm.odin) does. One question at a time.
@@ -193,6 +196,7 @@ Stick_Row :: struct {
 	no_chart:  bool, // opened, but no chart could be read: the folder can still be deleted
 	wanted:    f64, // the #OFFSET shown: written to the stick, or on its way
 	sync:      Song_Sync,
+	sync_map:  Sync_Map, // heap; from the last MEASURE (chart/sync_map.odin)
 	measuring: bool,
 }
 
@@ -472,7 +476,7 @@ handle_worker_messages :: proc() {
 			if row == nil do continue
 			if m.ok {
 				row.chart.offset = m.offset
-				row.chart.has_backup = true
+				row.chart.has_backup, row.song.edited = true, true
 			} else {
 				row.wanted = row.chart.offset // show what the stick really has
 				if state.preview_page == .Sync && state.preview_song == m.index do player_set_offset(row.wanted)
@@ -481,13 +485,26 @@ handle_worker_messages :: proc() {
 			row := stick_row(m.index, m.stamp)
 			if row == nil || !m.ok do continue
 			row.chart.offset, row.chart.original, row.wanted = m.original, m.original, m.original
-			row.chart.has_backup = false
+			row.chart.has_backup, row.song.edited = false, false
+			forget_measurement(row) // it was of the changed chart
 			if state.preview_page == .Sync && state.preview_song == m.index do player_set_offset(row.wanted)
 		case Stick_Measured:
+			sync_map := m.sync_map
 			row := stick_row(m.index, m.stamp)
-			if row == nil do continue
+			if row == nil {
+				chart.sync_map_destroy(&sync_map)
+				continue
+			}
 			row.measuring = false
-			row.sync = m.sync
+			chart.sync_map_destroy(&row.sync_map)
+			row.sync, row.sync_map = m.sync, sync_map
+		case Stick_Fix_Applied:
+			row := stick_row(m.index, m.stamp)
+			if row == nil || !m.ok do continue
+			row.chart.offset, row.wanted = m.offset, m.offset
+			row.chart.has_backup, row.song.edited = true, true
+			if state.preview_page == .Sync && state.preview_song == m.index do player_set_offset(row.wanted)
+			forget_measurement(row) // it was of the chart before the fix
 		}
 	}
 	request_draw()
@@ -522,7 +539,7 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			step := SYNC_STEPS[state.sync_step]
 			row.wanted = math.round((row.wanted + (step if target.earlier else -step)) * 10_000) / 10_000
 			if state.preview_page == .Sync && state.preview_song == state.sync_open do player_set_offset(row.wanted)
-			worker_ask(Set_Stick_Offset{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), sm_id = strings.clone(row.chart.sm_id), offset = row.wanted})
+			worker_ask(Set_Stick_Offset{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), folder_id = strings.clone(row.song.folder_id), sm_id = strings.clone(row.chart.sm_id), offset = row.wanted})
 		case Measure_Stick:
 			row := open_stick_row()
 			if row == nil || row.measuring do return
@@ -543,7 +560,15 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 		case Reset_Stick:
 			row := open_stick_row()
 			if row == nil || !row.chart.has_backup do return
-			worker_ask(Reset_Stick_Song{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), sm_id = strings.clone(row.chart.sm_id)})
+			worker_ask(Reset_Stick_Song{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), folder_id = strings.clone(row.song.folder_id), sm_id = strings.clone(row.chart.sm_id)})
+		case Apply_Fix:
+			row := open_stick_row()
+			if row == nil || !fix_ready(row) do return
+			fix := row.sync_map
+			fix.sections = nil
+			fix.stops = slice.clone(row.sync_map.stops)
+			say(.Waiting, "WRITING THE FIX ...", "THE ORIGINAL CHART IS BACKED UP FIRST.")
+			worker_ask(Apply_Stick_Fix{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), folder_id = strings.clone(row.song.folder_id), sm_id = strings.clone(row.chart.sm_id), fix = fix})
 		case Pick_Search_Kind:
 			state.search_kind = target.kind
 			if state.search_kind == .Pack_Name || state.search_kind == .Starred || state.query != "" do search_now()
@@ -1013,6 +1038,24 @@ stick_row :: proc(index, stamp: int) -> ^Stick_Row {
 	return &state.stick_rows[index]
 }
 
+// A measurement no longer about the chart on the stick: dropped, to be taken again.
+forget_measurement :: proc(row: ^Stick_Row) {
+	row.sync = {}
+	chart.sync_map_destroy(&row.sync_map)
+}
+
+// Whether the open song's sync map has a fix to write: measured as the chart now stands (no nudge since)
+// and with something to change.
+fix_ready :: proc(row: ^Stick_Row) -> bool {
+	if row.measuring || row.sync.state == .Unmeasured || row.wanted != row.sync.offset do return false
+	switch row.sync_map.shape {
+	case .Offset, .Jumps: return true
+	case .Drift:          return row.sync_map.bpm > 0
+	case .In_Sync, .Unclear:
+	}
+	return false
+}
+
 open_stick_row :: proc() -> ^Stick_Row {
 	if state.sync_open < 0 || state.sync_open >= len(state.stick_rows) do return nil
 	row := &state.stick_rows[state.sync_open]
@@ -1024,6 +1067,7 @@ free_stick_rows :: proc() {
 		delete(row.song.name)
 		delete(row.song.folder_id)
 		stick_chart_destroy(&row.chart)
+		chart.sync_map_destroy(&row.sync_map)
 	}
 	delete(state.stick_rows)
 	state.stick_rows = nil

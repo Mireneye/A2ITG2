@@ -209,6 +209,30 @@ the chart's document id); RESET writes it back and drops it. MEASURE reads the s
 few seconds over USB 1.1) and measures it as on copying; after nudges, the page shows what is left of the
 measured difference. No cabinet-wide offset setting: the cab-perfect songs say this cabinet wants 0.
 
+**The sync map (SYNC page).** MEASURE also measures the song in 4-measure stretches (`chart/sync_map.odin`)
+and reads their shape: steady (in sync, or off by one amount), jumps (the audio itself steps, as in Clocks
+(Trance Mix), whose body sits 12 ms before its intro and end), or drift (the BPM a little off). The panel
+shows a strip, one block per stretch (green within 6 ms, orange where the notes are early, purple where
+they're late, grey where it couldn't be read, a white tick where the fix puts a stop), what it reads, and
+the fix: an `#OFFSET`; an `#OFFSET` and a stop at each jump; or a BPM and `#OFFSET` (one-BPM charts only).
+APPLY writes it, behind the same backup as the nudges, so RESET undoes it. Choices, with why:
+- Stretches are measured only 40 ms either side of the whole song's reading: a stream of 16ths fits the
+  music one 16th off (107 ms at 140 BPM) nearly as well as on it, and a few measures can't tell the two
+  apart. Real jumps are a few ms.
+- Stops only ever positive: ITG2 plays those; negative stops (warps) aren't to be relied on there. So the
+  steps are fitted as a staircase that only climbs (isotonic regression, weighted by notes); a fall in the
+  music is pooled into the level next to it, left a little off rather than fixed with a warp. Steps under
+  4 ms are noise; a stretch off on its own is noise too (Turii's last stretch reads +23 ms) and is left out.
+- A jump's measure is found by trying each split between the two stretches and keeping the one where the
+  music attacks hardest under the notes, each side at its level.
+- Jumps only when the staircase misses by half the straight line's miss or less, else drift: a steady
+  drift fits small steps nearly as well as a line.
+- Measuring again after a nudge is needed before APPLY: the map is of the chart as it was measured.
+Backups stay on the phone (asked: the stick was offered and declined). The new `.sm` isn't written beside
+the old and swapped in: a renamed file on the stick gets a new document id, and backups are keyed by it.
+Instead the backup is written first, and a failed write says RESET puts the original back. Songs changed
+here are listed in `sync_backups/edited.txt` and their rows say EDITED, before they're opened too.
+
 **Previews.** The button at a song's right on SONGS downloads its chart and audio and plays the audio from
 the chart's `#SAMPLESTART`, the point the song wheel plays, until paused or the song ends. Decoding is the
 app's own (as the cabinet plays it), reaching the preview point by decoding and dropping, so it starts on the

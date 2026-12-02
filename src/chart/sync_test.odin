@@ -46,11 +46,11 @@ synthetic_attacks :: proc() -> audio.Attacks {
 }
 
 @(private = "file")
-synthetic_chart :: proc(offset: f64) -> string {
+synthetic_chart :: proc(offset: f64, bpm := 140.0) -> string {
 	rows := "1000\n0100\n0010\n0001\n"
 	measures := ""
 	for i in 0..<32 do measures = fmt.tprintf("%s%s%s", measures, "" if i == 0 else ",\n", rows)
-	return fmt.tprintf("#OFFSET:%.4f;\n#BPMS:0.000=140.000;\n#STOPS:;\n#NOTES:\n dance-single:\n x:\n Hard:\n 9:\n 0,0,0,0,0:\n%s;\n", offset, measures)
+	return fmt.tprintf("#OFFSET:%.4f;\n#BPMS:0.000=%.3f;\n#STOPS:;\n#NOTES:\n dance-single:\n x:\n Hard:\n 9:\n 0,0,0,0,0:\n%s;\n", offset, bpm, measures)
 }
 
 @(private = "file")
@@ -242,4 +242,69 @@ steps_of_the_hardest_chart :: proc(t: ^testing.T) {
 	defer timing_destroy(&timing)
 	testing.expect_value(t, summary(string(text), timing).steps, 715)
 	testing.expect_value(t, count_steps("1000\n0110\n0M00\n0300\n,\n0000[12]\n2000{x1}\n"), 3)
+}
+
+// The sync map (sync_map.odin). The cab-perfect songs need no fix. Clocks (Trance Mix) (git-ignored like the
+// rest, skipped when missing) has audio that jumps: its body sits about 12 ms before its intro and end, back
+// at measure 87. The fix is the offset for the body and one stop of about 15 ms where the end starts.
+@(test)
+sync_map_reads_the_shape :: proc(t: ^testing.T) {
+	describe :: proc(name: string, m: Sync_Map) {
+		fmt.printf("%s: %v, offset %.3f, fits %.0f%%", name, m.shape, m.offset, m.fits * 100)
+		for stop in m.stops do fmt.printf(", stop %.3f s at measure %d", stop.seconds, stop.measure + 1)
+		if m.shape == .Drift do fmt.printf(", drift %.1f ms, bpm %.3f", m.drift * 1000, m.bpm)
+		fmt.println()
+		for section in m.sections do fmt.printf(" %s%s", fmt.tprintf("%+.0f", section.shift * 1000) if section.measured else "?", "!" if section.outlier else "")
+		fmt.println()
+	}
+	for name in CAB_SONGS {
+		sm, attacks, ok := load_song(name)
+		if !ok do continue
+		defer delete(sm)
+		defer audio.attacks_destroy(&attacks)
+		timing, _ := read_timing(sm)
+		defer timing_destroy(&timing)
+		m := sync_map(sm, timing, attacks)
+		defer sync_map_destroy(&m)
+		describe(name, m)
+		testing.expect(t, m.shape == .In_Sync || m.shape == .Offset, fmt.tprintf("%s read as %v", name, m.shape))
+		testing.expect(t, abs(m.offset - timing.offset) < MATCH_OK_MS / 1000, fmt.tprintf("%s: offset moved %.1f ms", name, (m.offset - timing.offset) * 1000))
+	}
+	sm, attacks, ok := load_song("clocks")
+	if !ok do return
+	defer delete(sm)
+	defer audio.attacks_destroy(&attacks)
+	timing, _ := read_timing(sm)
+	defer timing_destroy(&timing)
+	m := sync_map(sm, timing, attacks)
+	defer sync_map_destroy(&m)
+	describe("clocks", m)
+	testing.expect_value(t, m.shape, Sync_Shape.Jumps)
+	testing.expect_value(t, len(m.stops), 1)
+	if len(m.stops) == 1 {
+		testing.expect_value(t, m.stops[0].measure + 1, 87)
+		testing.expect(t, m.stops[0].seconds > 0.010 && m.stops[0].seconds < 0.020, fmt.tprintf("stop %.3f s", m.stops[0].seconds))
+	}
+	testing.expect(t, abs(m.offset - 0.007) <= 0.003, fmt.tprintf("offset %.3f", m.offset))
+	fixed := apply_sync_fix(sm, m, timing)
+	defer delete(fixed)
+	stops, _ := tag_value(fixed, "STOPS")
+	offset, _ := tag_value(fixed, "OFFSET")
+	fmt.printfln("clocks fixed: #OFFSET:%s; #STOPS:%s;", offset, stops)
+}
+
+// Drift: the drum hits are at 140 BPM, the chart says 140.05, so its notes run 20 ms ahead by the end.
+@(test)
+sync_map_reads_drift :: proc(t: ^testing.T) {
+	attacks := synthetic_attacks()
+	defer audio.attacks_destroy(&attacks)
+	sm := synthetic_chart(-0.5, 140.05)
+	timing, _ := read_timing(sm)
+	defer timing_destroy(&timing)
+	m := sync_map(sm, timing, attacks)
+	defer sync_map_destroy(&m)
+	fmt.printfln("drift: %v, bpm %.3f, offset %.4f, drift %.1f ms, fits %.0f%%", m.shape, m.bpm, m.offset, m.drift * 1000, m.fits * 100)
+	testing.expect_value(t, m.shape, Sync_Shape.Drift)
+	testing.expect(t, abs(m.bpm - 140) < 0.005, fmt.tprintf("bpm %.3f", m.bpm))
+	testing.expect(t, abs(m.offset - -0.5) < 0.002, fmt.tprintf("offset %.4f", m.offset))
 }

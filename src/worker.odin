@@ -20,6 +20,7 @@ import "core:sync"
 import "core:thread"
 import "core:sys/android"
 import glue "core:sys/android/native_app_glue"
+import "chart"
 import "tls"
 
 Open_Pack :: struct {
@@ -58,18 +59,30 @@ Open_Stick_Song :: struct {
 }
 
 Set_Stick_Offset :: struct {
-	index:  int,
-	stamp:  int,
-	tree:   string,
-	sm_id:  string,
-	offset: f64,
+	index:     int,
+	stamp:     int,
+	tree:      string,
+	folder_id: string,
+	sm_id:     string,
+	offset:    f64,
 }
 
 Reset_Stick_Song :: struct {
-	index: int,
-	stamp: int,
-	tree:  string,
-	sm_id: string,
+	index:     int,
+	stamp:     int,
+	tree:      string,
+	folder_id: string,
+	sm_id:     string,
+}
+
+// The sync map's fix, written into the chart on the stick (behind the same backup as the offset).
+Apply_Stick_Fix :: struct {
+	index:     int,
+	stamp:     int,
+	tree:      string,
+	folder_id: string,
+	sm_id:     string,
+	fix:       chart.Sync_Map, // its stops heap (its sections empty); the job frees it
 }
 
 Measure_Stick_Song :: struct {
@@ -146,6 +159,7 @@ Job :: union {
 	Set_Stick_Offset,
 	Reset_Stick_Song,
 	Measure_Stick_Song,
+	Apply_Stick_Fix,
 }
 
 Song_Row :: struct {
@@ -218,9 +232,17 @@ Stick_Reset_Done :: struct {
 }
 
 Stick_Measured :: struct {
-	index: int,
-	stamp: int,
-	sync:  Song_Sync,
+	index:    int,
+	stamp:    int,
+	sync:     Song_Sync,
+	sync_map: chart.Sync_Map, // heap (chart.sync_map_destroy)
+}
+
+Stick_Fix_Applied :: struct {
+	index:  int,
+	stamp:  int,
+	offset: f64, // the #OFFSET the stick now has
+	ok:     bool,
 }
 
 Preview_Ready :: struct {
@@ -251,6 +273,7 @@ Message :: union {
 	Stick_Offset_Written,
 	Stick_Reset_Done,
 	Stick_Measured,
+	Stick_Fix_Applied,
 }
 
 @(private = "file") jobs_lock:     sync.Mutex
@@ -386,8 +409,9 @@ worker_main :: proc() {
 			tell(Stick_Deleted{stamp = j.stamp, ok = problem == ""})
 		case Reset_Stick_Song:
 			defer delete(j.tree)
+			defer delete(j.folder_id)
 			defer delete(j.sm_id)
-			original, problem := stick_reset(j.tree, j.sm_id)
+			original, problem := stick_reset(j.tree, j.folder_id, j.sm_id)
 			if problem != "" {
 				say_from_worker(.Bad, "COULD NOT PUT THE ORIGINAL BACK", problem)
 			} else {
@@ -398,9 +422,22 @@ worker_main :: proc() {
 			defer delete(j.tree)
 			defer delete(j.sm_id)
 			defer delete(j.music_id)
-			sync, problem := stick_measure(j.tree, j.sm_id, j.music_id)
+			sync, sync_map, problem := stick_measure(j.tree, j.sm_id, j.music_id)
 			if problem != "" do say_from_worker(.Bad, "COULD NOT READ THE SONG FROM THE STICK", problem)
-			tell(Stick_Measured{index = j.index, stamp = j.stamp, sync = sync})
+			tell(Stick_Measured{index = j.index, stamp = j.stamp, sync = sync, sync_map = sync_map})
+		case Apply_Stick_Fix:
+			defer delete(j.tree)
+			defer delete(j.folder_id)
+			defer delete(j.sm_id)
+			fix := j.fix
+			defer chart.sync_map_destroy(&fix)
+			problem := stick_apply_fix(j.tree, j.folder_id, j.sm_id, j.fix)
+			if problem != "" {
+				say_from_worker(.Bad, "COULD NOT WRITE THE FIX", problem)
+			} else {
+				say_from_worker(.Good, "FIX WRITTEN. MEASURE AGAIN TO CHECK IT.", "RESET PUTS THE ORIGINAL BACK.")
+			}
+			tell(Stick_Fix_Applied{index = j.index, stamp = j.stamp, offset = j.fix.offset, ok = problem == ""})
 		}
 		free_all(context.temp_allocator)
 	}
@@ -461,6 +498,7 @@ do_search :: proc(job: Search_Packs) {
 @(private = "file")
 do_set_stick_offset :: proc(job: Set_Stick_Offset) {
 	defer delete(job.tree)
+	defer delete(job.folder_id)
 	defer delete(job.sm_id)
 	sync.mutex_lock(&jobs_lock)
 	for queued in jobs {
@@ -470,7 +508,7 @@ do_set_stick_offset :: proc(job: Set_Stick_Offset) {
 		}
 	}
 	sync.mutex_unlock(&jobs_lock)
-	problem := stick_set_offset(job.tree, job.sm_id, job.offset)
+	problem := stick_set_offset(job.tree, job.folder_id, job.sm_id, job.offset)
 	if problem != "" do say_from_worker(.Bad, "COULD NOT CHANGE THE CHART", problem)
 	tell(Stick_Offset_Written{index = job.index, stamp = job.stamp, offset = job.offset, ok = problem == ""})
 }

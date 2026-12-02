@@ -5,7 +5,11 @@ it, putting the original back, and measuring the song's sync. Runs on the worker
 Before a song's chart is first changed, the whole original .sm goes into the app's private folder
 (SYNC_BACKUP_FOLDER, one file per chart). RESET writes it back and drops the backup; the backup also
 says what the original #OFFSET was. A chart that already has a backup keeps the first one, so the
-original is never overwritten by a changed version.
+original is never overwritten by a changed version. Every change goes this way: an offset nudged by
+hand and a fix from the sync map (chart/sync_map.odin) alike.
+
+EDITED_INDEX, beside the backups, lists the song folders with a backup, so the SYNC list can mark them
+before they're opened (the backups themselves are named by chart, which the list doesn't read).
 */
 package a2itg2
 
@@ -15,13 +19,18 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "audio"
 import "chart"
 
 SYNC_BACKUP_FOLDER :: "sync_backups"
 
+Sync_Map :: chart.Sync_Map // named here: a Stick_Row field called chart hides the package
+EDITED_INDEX       :: "edited.txt" // one line per edited song folder: edited_key
+
 Stick_Song :: struct {
 	name:      string, // heap
 	folder_id: string, // heap
+	edited:    bool,   // changed here: a backup of its original chart is kept
 }
 
 stick_songs_destroy :: proc(songs: []Stick_Song) {
@@ -44,6 +53,8 @@ stick_list :: proc(tree: string) -> (songs: []Stick_Song, free: i64, problem: st
 		if child.is_folder do append(&out, Stick_Song{name = strings.clone(child.name), folder_id = strings.clone(child.id)})
 	}
 	free = stick_free(tree, out[:])
+	edited := edited_keys()
+	for &song in out do song.edited = slice.contains(edited, edited_key(tree, song.folder_id))
 	slice.sort_by(out[:], proc(a, b: Stick_Song) -> bool {
 		return strings.compare(strings.to_lower(a.name, context.temp_allocator), strings.to_lower(b.name, context.temp_allocator)) < 0
 	})
@@ -163,6 +174,7 @@ stick_open :: proc(tree, folder_id: string) -> (result: Stick_Chart, problem: st
 		if original, found := chart_offset(string(backup)); found {
 			result.original, result.has_backup = original, true
 		}
+		mark_edited(tree, folder_id, true) // a backup from before the index: listed from now on
 	}
 	return result, ""
 }
@@ -190,19 +202,40 @@ stick_music :: proc(children: []Child, named: string) -> int {
 }
 
 // Writes `offset` into the chart on the stick, backing the original up first.
-stick_set_offset :: proc(tree, sm_id: string, offset: f64) -> (problem: string) {
+stick_set_offset :: proc(tree, folder_id, sm_id: string, offset: f64) -> (problem: string) {
 	text, read_problem := read_document(tree, sm_id)
 	if read_problem != "" do return read_problem
 	defer delete(text)
 	if _, has_offset := chart_offset(string(text)); !has_offset {
 		return fmt.tprintf("THE CHART HAS NO #OFFSET (READ %d BYTES: \"%s\")", len(text), printable_start(text))
 	}
+	return write_changed(tree, folder_id, sm_id, text, transmute([]u8)replace_tag_value(string(text), "OFFSET", format_offset(offset)))
+}
+
+// Writes a sync map's fix (its offset, stops, or BPM) into the chart on the stick, backing the original
+// up first. The fix is worked out against the chart as the stick has it now.
+stick_apply_fix :: proc(tree, folder_id, sm_id: string, fix: chart.Sync_Map) -> (problem: string) {
+	text, read_problem := read_document(tree, sm_id)
+	if read_problem != "" do return read_problem
+	defer delete(text)
+	timing, ok := chart.read_timing(string(text))
+	if !ok do return "COULD NOT READ THE CHART'S TIMING"
+	defer chart.timing_destroy(&timing)
+	fixed := chart.apply_sync_fix(string(text), fix, timing, context.temp_allocator)
+	return write_changed(tree, folder_id, sm_id, text, transmute([]u8)fixed)
+}
+
+// The one way a chart on the stick changes: the original backed up (once, the first time), then the new
+// text written and read back.
+@(private = "file")
+write_changed :: proc(tree, folder_id, sm_id: string, original, changed: []u8) -> (problem: string) {
 	if !has_backup(tree, sm_id) {
-		if write_problem := write_backup(tree, sm_id, text); write_problem != "" do return write_problem
+		if write_problem := write_backup(tree, sm_id, original); write_problem != "" do return write_problem
 	}
-	changed := transmute([]u8)replace_tag_value(string(text), "OFFSET", format_offset(offset))
-	if write_problem := overwrite_document(tree, sm_id, changed); write_problem != "" do return write_problem
-	return verify_written(tree, sm_id, changed)
+	mark_edited(tree, folder_id, true)
+	if write_problem := overwrite_document(tree, sm_id, changed); write_problem != "" do return fmt.tprintf("%s. RESET PUTS THE ORIGINAL BACK", write_problem)
+	if read_problem := verify_written(tree, sm_id, changed); read_problem != "" do return fmt.tprintf("%s. RESET PUTS THE ORIGINAL BACK", read_problem)
+	return ""
 }
 
 // Reads a file back and says how it differs from what was written ("" when it is the same), so a stick
@@ -227,12 +260,13 @@ printable_start :: proc(bytes: []u8) -> string {
 }
 
 // Puts the original chart back and forgets the backup.
-stick_reset :: proc(tree, sm_id: string) -> (original: f64, problem: string) {
+stick_reset :: proc(tree, folder_id, sm_id: string) -> (original: f64, problem: string) {
 	backup, ok := read_backup(tree, sm_id)
 	if !ok do return 0, "NO BACKUP: THIS CHART WAS NOT CHANGED HERE"
 	defer delete(backup)
 	if write_problem := overwrite_document(tree, sm_id, backup); write_problem != "" do return 0, write_problem
 	os.remove(backup_path(tree, sm_id))
+	mark_edited(tree, folder_id, false)
 	original, _ = chart_offset(string(backup))
 	return original, ""
 }
@@ -270,14 +304,21 @@ stick_preview :: proc(tree, folder_id: string) -> (preview: Preview, problem: st
 	return built, build_problem.what
 }
 
-stick_measure :: proc(tree, sm_id, music_id: string) -> (sync: Song_Sync, problem: string) {
+// The song's sync, and its sync map (heap; chart.sync_map_destroy).
+stick_measure :: proc(tree, sm_id, music_id: string) -> (sync: Song_Sync, sync_map: chart.Sync_Map, problem: string) {
 	text, read_problem := read_document(tree, sm_id)
-	if read_problem != "" do return {}, read_problem
+	if read_problem != "" do return {}, {}, read_problem
 	defer delete(text)
 	ogg, ogg_problem := read_document(tree, music_id)
-	if ogg_problem != "" do return {}, ogg_problem
+	if ogg_problem != "" do return {}, {}, ogg_problem
 	defer delete(ogg)
-	return measure_sync(string(text), ogg), ""
+	timing, timing_ok := chart.read_timing(string(text))
+	if !timing_ok do return {}, {}, "COULD NOT READ THE CHART'S TIMING"
+	defer chart.timing_destroy(&timing)
+	attacks, attacks_ok := audio.ogg_attacks(ogg)
+	if !attacks_ok do return {}, {}, "COULD NOT READ THE OGG"
+	defer audio.attacks_destroy(&attacks)
+	return sync_from_attacks(string(text), timing, attacks), chart.sync_map(string(text), timing, attacks), ""
 }
 
 format_offset :: chart.format_offset
@@ -312,4 +353,29 @@ write_backup :: proc(tree, sm_id: string, bytes: []u8) -> string {
 	if !os.exists(folder) do os.make_directory(folder)
 	if err := os.write_entire_file(backup_path(tree, sm_id), bytes); err != nil do return "COULD NOT BACK THE CHART UP: NOTHING CHANGED"
 	return ""
+}
+
+// A song folder's line in EDITED_INDEX.
+@(private = "file")
+edited_key :: proc(tree, folder_id: string) -> string {
+	return fmt.tprintf("%016x", hash.fnv64a(transmute([]u8)fmt.tprintf("%s\n%s", tree, folder_id)))
+}
+
+@(private = "file")
+edited_keys :: proc() -> []string {
+	data, err := os.read_entire_file(fmt.tprintf("%s/%s/%s", state.private_dir, SYNC_BACKUP_FOLDER, EDITED_INDEX), context.temp_allocator)
+	if err != nil do return nil
+	return strings.split_lines(strings.trim_space(string(data)), context.temp_allocator)
+}
+
+// Adds a song folder to EDITED_INDEX, or takes it off. A failure only loses the mark, never a backup.
+@(private = "file")
+mark_edited :: proc(tree, folder_id: string, edited: bool) {
+	key := edited_key(tree, folder_id)
+	keys := make([dynamic]string, context.temp_allocator)
+	for k in edited_keys() do if k != "" && k != key do append(&keys, k)
+	if edited do append(&keys, key)
+	folder := fmt.tprintf("%s/%s", state.private_dir, SYNC_BACKUP_FOLDER)
+	if !os.exists(folder) do os.make_directory(folder)
+	_ = os.write_entire_file(fmt.tprintf("%s/%s", folder, EDITED_INDEX), transmute([]u8)strings.join(keys[:], "\n", context.temp_allocator))
 }
