@@ -242,7 +242,8 @@ the old and swapped in: a renamed file on the stick gets a new document id, and 
 Instead the backup is written first, and a failed write says RESET puts the original back. Songs changed
 here are listed in `sync_backups/edited.txt` and their rows say EDITED, before they're opened too.
 
-**Rate mod copies (SYNC page).** The panel's bottom row (COPY 1.1X, 1.2X, 1.3X, 1.5X) makes a new song
+**Rate mod copies (SYNC page).** The panel's bottom row has two buttons: the speed (tap to cycle 1.1X, 1.2X, 1.3X, 1.5X;
+remembered as a setting) and COPY, which makes a new song
 folder beside the open one, "<name> (1.2X)", with the audio played that much faster and pitch going up with
 it (as OpenITG's rate mods sound), and the chart's timing scaled to match: BPMs times the speed; #OFFSET,
 stops, the preview and #LASTSECONDHINT over it; the title says the speed (`chart/speed.odin`). A copy

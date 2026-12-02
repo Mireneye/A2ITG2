@@ -126,6 +126,7 @@ Tap_Target :: union {
 	Nudge_Notes,
 	Measure_Stick,
 	Apply_Fix,
+	Cycle_Speed,
 	Make_Speed,
 	Reset_Stick,
 	Delete_Stick,
@@ -178,7 +179,8 @@ Nudge_Notes      :: struct { earlier: bool }
 Measure_Stick    :: struct {}
 Reset_Stick      :: struct {}
 Apply_Fix        :: struct {} // the open SYNC song's sync map fix, into its chart
-Make_Speed       :: struct { speed: int } // a rate mod copy of the open SYNC song (an index into SPEEDS)
+Cycle_Speed      :: struct {} // the SYNC panel's speed button: on to the next of SPEEDS, round to the first
+Make_Speed       :: struct {} // a rate mod copy of the open SYNC song, at SPEEDS[state.speed]
 Delete_Stick     :: struct {}
 
 // What a yes in the confirmation dialog (confirm.odin) does. One question at a time.
@@ -255,6 +257,7 @@ App_State :: struct {
 	song_page:     Song_Page, // one song's charts analysed, over SONGS or SYNC (song_page.odin)
 	compare:       Compare,   // two tagged songs side by side, over SONGS or SYNC (compare.odin)
 	making_speed:  bool,      // a rate mod copy is being made (one at a time)
+	speed:         int,       // which of SPEEDS the COPY button makes (a setting, so it's remembered)
 	song_filter:   string, // the SONGS page's search: only songs with every word of it are listed (heap)
 	typing_for:    Typing_For,
 
@@ -567,11 +570,15 @@ on_tap :: proc(app: ^glue.android_app, x, y: int) {
 			row := open_stick_row()
 			if row == nil || !row.chart.has_backup do return
 			worker_ask(Reset_Stick_Song{index = state.sync_open, stamp = state.stick_stamp, tree = strings.clone(state.folder), folder_id = strings.clone(row.song.folder_id), sm_id = strings.clone(row.chart.sm_id)})
+		case Cycle_Speed:
+			if state.making_speed do return
+			state.speed = (state.speed + 1) % len(SPEEDS)
+			save_settings()
 		case Make_Speed:
 			row := open_stick_row()
 			if row == nil || state.making_speed do return
 			state.making_speed = true
-			speed := SPEEDS[target.speed]
+			speed := SPEEDS[state.speed]
 			say(.Waiting, fmt.tprintf("MAKING THE %s COPY ...", chart.speed_label(speed)), "THE ORIGINAL STAYS AS IT IS.")
 			worker_ask(Make_Speed_Copy{tree = strings.clone(state.folder), folder_id = strings.clone(row.song.folder_id), name = strings.clone(row.song.name), speed = speed, options = Copy_Options{audio_limit = state.audio_limit, length_patch = state.length_patch == 1}})
 		case Apply_Fix:
@@ -932,13 +939,14 @@ Setting :: struct {
 	min, max: int,
 }
 
-settings_table :: proc() -> [6]Setting {
+settings_table :: proc() -> [7]Setting {
 	return {
 		{key = "click_volume",      value = &state.click_volume, default = 100,                 min = CLICK_VOLUME_MIN, max = CLICK_VOLUME_MAX},
 		{key = "metronome",         value = &state.metronome,    default = 0,                   min = 0,               max = len(Click_Mode) - 1},
 		{key = "sync_step",         value = &state.sync_step,    default = 1,                   min = 0,               max = len(SYNC_STEPS) - 1},
 		{key = "audio_limit_bytes", value = &state.audio_limit,  default = DEFAULT_AUDIO_LIMIT, min = AUDIO_LIMIT_MIN, max = AUDIO_LIMIT_MAX},
 		{key = "length_patch",      value = &state.length_patch, default = 1,                   min = 0,               max = 1},
+		{key = "speed",             value = &state.speed,        default = 1,                   min = 0,               max = len(SPEEDS) - 1},
 		{key = "pack_id",           value = &state.pack_id,      default = 0,                   min = 0,               max = max(int)},
 	}
 }

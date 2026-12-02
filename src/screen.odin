@@ -528,14 +528,15 @@ draw_sync_panel :: proc(l: Layout, top, list_top: int, song: ^Stick_Row) {
 		}
 		return Delete_Stick{}
 	})
-	// Rate mod copies (stick_speed_copy): a new song folder beside this one, played faster. Dim while
-	// one is being made.
-	speed_labels: [len(SPEEDS)]string
-	for speed, i in SPEEDS do speed_labels[i] = fmt.tprintf("COPY %s", chart.speed_label(speed))
+	// Rate mod copies (stick_speed_copy): a new song folder beside this one, played faster. The left
+	// button shows the speed and cycles through SPEEDS on each tap; COPY makes it. Both dim while a copy
+	// is being made.
+	speed_labels := [2]string{chart.speed_label(SPEEDS[state.speed]), "COPY"}
 	speed_dims: bit_set[0 ..< 8]
-	if state.making_speed do speed_dims = {0, 1, 2, 3}
+	if state.making_speed do speed_dims = {0, 1}
 	panel_buttons(l, buttons_top + 3 * row, list_top, speed_labels[:], -1, dims = speed_dims, target_of = proc(i: int) -> Tap_Target {
-		return Make_Speed{speed = i}
+		if i == 0 do return Cycle_Speed{}
+		return Make_Speed{}
 	})
 }
 
