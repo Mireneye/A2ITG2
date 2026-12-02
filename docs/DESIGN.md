@@ -228,6 +228,15 @@ APPLY writes it, behind the same backup as the nudges, so RESET undoes it. Choic
 - Jumps only when the staircase misses by half the straight line's miss or less, else drift: a steady
   drift fits small steps nearly as well as a line.
 - Measuring again after a nudge is needed before APPLY: the map is of the chart as it was measured.
+- When the whole song reads Unsure, the stretches are followed instead (`SYNC_FOLLOW`): each looked for
+  within half a 16th of the stretch before, the first within half a 16th of the chart. A drifting song has
+  no single shift, and over steady 16ths (double bass, streams) the notes fit a 16th either way nearly as
+  well, so a whole-song reading can't settle; stretch by stretch it can, and a drift shows as a slope
+  instead of wrapping round a 16th. Reference: To Make the End of Battle, charted 127.52 BPM over music at
+  127.37 (190 ms by the end, "occasionally falls into sync" in play); followed, the fix is BPM 127.364 and
+  OFFSET 0.011, after which the whole song measures -3 ms (contrast 4.0). Tried first and dropped: the kick
+  band alone (reads in-sync songs +27 to +48 ms, differently per song) and lining up the beat's accent
+  pattern (a chart of even 16ths over even 16ths has none).
 Backups stay on the phone (asked: the stick was offered and declined). The new `.sm` isn't written beside
 the old and swapped in: a renamed file on the stick gets a new document id, and backups are keyed by it.
 Instead the backup is written first, and a failed write says RESET puts the original back. Songs changed

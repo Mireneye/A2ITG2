@@ -30,6 +30,16 @@ import "../audio"
 SYNC_SECTION_MEASURES :: 4
 SYNC_SECTION_RULES    :: audio.Match_Rules{min_notes = 12, rival_ratio = 0.95, span = SYNC_SECTION_SPAN}
 SYNC_SECTION_SPAN     :: 0.040 // seconds a stretch is looked at either side of the whole song's shift
+
+/*
+SYNC_FOLLOW, when the whole song gives no clear reading. A song that drifts has no one shift; in dense
+music (a stream over steady double bass) the notes fit the music nearly as well a 16th either way. Both
+read Unsure for the whole song. Each stretch alone still reads clearly within half a 16th, so the song is
+followed: the first stretch is looked for within half a 16th of the chart as it stands, each next one
+within half a 16th of the last stretch read. A drift then shows as the slope it is instead of wrapping
+round a 16th. The reference: To Make the End of Battle, charted at 127.52 BPM over music at 127.37, 190 ms
+by the end; read whole, Unsure (contrast 2.1, a rival at 97%); followed, every stretch clear.
+*/
 SYNC_STOP_MIN         :: 0.004 // seconds: a smaller step is noise, not a jump
 SYNC_FIT              :: 0.004 // a stretch this close to where the fix puts it fits
 SYNC_IN_SYNC          :: 0.006 // one level this close to 0 needs no fix (the app's sync mark agrees)
@@ -67,6 +77,7 @@ Sync_Map :: struct {
 	bpm:      f64,            // the BPM the fix sets (Drift in a one-BPM chart); 0 when none
 	drift:    f64,            // seconds the music moves against the notes over the song (Drift)
 	fits:     f64,            // share of the measured notes whose stretch fits within SYNC_FIT after the fix
+	followed: bool,           // the whole song gave no clear reading, so the stretches were followed (SYNC_FOLLOW)
 }
 
 sync_map_destroy :: proc(m: ^Sync_Map) {
@@ -98,12 +109,14 @@ sync_map :: proc(sm: string, t: Timing, attacks: audio.Attacks, allocator := con
 	measure_count := int(slice.last(beats) / 4) + 1
 	section_count := (measure_count + SYNC_SECTION_MEASURES - 1) / SYNC_SECTION_MEASURES
 	m.sections = make([]Sync_Section, section_count, allocator)
-	// Stretches are measured around the whole song's shift (see audio.Match_Rules); without a whole-song
-	// reading there's nothing to centre on.
+	// Stretches are measured around the whole song's shift (see audio.Match_Rules). Without a whole-song
+	// reading the song is followed instead (see SYNC_FOLLOW): each stretch is looked for within half a
+	// 16th of the stretch before it.
 	whole := audio.match_notes(attacks, seconds)
-	if whole.state != .Measured do return
+	m.followed = whole.state != .Measured
 	section_rules := SYNC_SECTION_RULES
 	section_rules.center = whole.shift - audio.MATCH_BIAS
+	if m.followed do section_rules.center = 0
 	first_note := 0
 	for &section, s in m.sections {
 		section.first_measure = s * SYNC_SECTION_MEASURES
@@ -111,8 +124,12 @@ sync_map :: proc(sm: string, t: Timing, attacks: audio.Attacks, allocator := con
 		last_note := first_note
 		for last_note < len(beats) && beats[last_note] < end_beat - 1e-9 do last_note += 1
 		section.notes = last_note - first_note
+		if m.followed && last_note > first_note {
+			section_rules.span = beat_seconds_at(t, beats[first_note]) / 8 // half a 16th here
+		}
 		match := audio.match_notes(attacks, seconds[first_note:last_note], section_rules)
 		section.measured, section.shift = match.state == .Measured, match.shift
+		if m.followed && section.measured do section_rules.center = match.shift - audio.MATCH_BIAS
 		first_note = last_note
 	}
 	// The staircase, again without any stretch that makes a level on its own.
@@ -305,4 +322,12 @@ apply_sync_fix :: proc(sm: string, m: Sync_Map, t: Timing, allocator := context.
 		}
 	}
 	return strings.clone(text, allocator)
+}
+
+// Seconds a beat lasts at `beat` (the BPM in force there).
+@(private = "file")
+beat_seconds_at :: proc(t: Timing, beat: f64) -> f64 {
+	bpm := t.bpms[0].value
+	for change in t.bpms do if change.beat <= beat + 1e-9 && change.value > 0 do bpm = change.value
+	return 60 / bpm
 }

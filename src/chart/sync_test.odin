@@ -308,3 +308,33 @@ sync_map_reads_drift :: proc(t: ^testing.T) {
 	testing.expect(t, abs(m.bpm - 140) < 0.005, fmt.tprintf("bpm %.3f", m.bpm))
 	testing.expect(t, abs(m.offset - -0.5) < 0.002, fmt.tprintf("offset %.4f", m.offset))
 }
+
+// Following the song (SYNC_FOLLOW): To Make the End of Battle (git-ignored, skipped when missing) reads
+// Unsure whole, but its stretches, followed one from the next, show it drifting: charted at 127.52 BPM over
+// music at about 127.37.
+@(test)
+sync_map_follows_a_drifting_song :: proc(t: ^testing.T) {
+	sm, attacks, ok := load_song("tmeob")
+	if !ok do return
+	defer delete(sm)
+	defer audio.attacks_destroy(&attacks)
+	timing, _ := read_timing(sm)
+	defer timing_destroy(&timing)
+	m := sync_map(sm, timing, attacks)
+	defer sync_map_destroy(&m)
+	fmt.printf("tmeob: %v, followed %v, bpm %.3f, offset %.3f, drift %.1f ms, fits %.0f%%\n ", m.shape, m.followed, m.bpm, m.offset, m.drift * 1000, m.fits * 100)
+	for section in m.sections do fmt.printf(" %s", fmt.tprintf("%+.0f", section.shift * 1000) if section.measured else "?")
+	fmt.println()
+	testing.expect(t, m.followed, "the whole song should read Unsure")
+	testing.expect_value(t, m.shape, Sync_Shape.Drift)
+	testing.expect(t, abs(m.bpm - 127.37) < 0.03, fmt.tprintf("bpm %.3f", m.bpm))
+	// The fix, measured: the whole song now reads clearly.
+	fixed := apply_sync_fix(sm, m, timing)
+	defer delete(fixed)
+	fixed_timing, _ := read_timing(fixed)
+	defer timing_destroy(&fixed_timing)
+	after := audio.match_notes(attacks, note_seconds(fixed, fixed_timing, context.temp_allocator))
+	fmt.printfln("tmeob fixed: %v, shift %+.1f ms, contrast %.2f, rival %.2f", after.state, after.shift * 1000, after.contrast, after.rival)
+	testing.expect_value(t, after.state, audio.Match_State.Measured)
+	testing.expect(t, abs(after.shift) < MATCH_OK_MS / 1000, fmt.tprintf("left %.1f ms", after.shift * 1000))
+}
